@@ -1,0 +1,281 @@
+/* Settings view: Profile, Appearance, App Lock, Regional, Backup/Restore, Cloud Sync, PWA. */
+import { S, STORES, DEFAULT_SETTINGS } from '../state.js';
+import { $, esc, D, sum, clone, lsSet, fmtCache, CURRENCIES, money } from '../core/utils.js';
+import { ic } from '../core/icons.js';
+import { toast, openModal, confirmBox, exportModal } from '../core/ui.js';
+import { DB, saveSettings, byId, nextTs } from '../db.js';
+import { F } from '../domain/finance.js';
+import { backupReminderDue } from '../domain/reminders.js';
+import { openOpeningBalance } from '../modals.js';
+import { customizeDashboard } from './dashboard.js';
+import { exportTransactions } from './finance.js';
+import { Vault } from '../vault.js';
+import { AppLock } from '../applock.js';
+import { Sync } from '../sync.js';
+import { PWA } from '../pwa.js';
+import { hasDemo, loadDemo, removeDemo, ensureDefaultLists } from '../demo.js';
+import { VIEWS, go, refresh } from './registry.js';
+
+const hooks = { applyTheme: null, applyShell: null };
+export function registerSettingsHooks(h) { Object.assign(hooks, h); }
+
+export function exportBackup() {
+  const data = {};
+  STORES.filter(s => s !== 'meta').forEach(s => data[s] = S.data[s]);
+  const settings = clone(S.settings);
+  delete settings.notified;
+  const json = JSON.stringify({ app: 'my-life-os', version: 1, exportedAt: new Date().toISOString(), settings, data }, null, 1);
+  S.settings.lastBackup = Date.now();
+  S.settings.backupDismissedAt = 0;
+  saveSettings();
+  exportModal('Full backup', `my-life-os-backup-${D.today()}.json`, json, 'application/json');
+}
+
+export function restoreBackup() {
+  openModal({
+    title: 'Restore from backup',
+    size: 'lg',
+    body: `<p class="muted">Choose a backup file exported from My Life OS, or paste its contents.</p><input type="file" accept=".json,application/json" id="rs-file" class="input" style="padding:6px"><textarea class="input code-out" id="rs-text" placeholder="…or paste backup JSON here" style="min-height:140px"></textarea><div class="field"><label>How to restore</label><div class="seg" id="rs-mode"><button class="on" data-v="merge">Merge with current data</button><button data-v="replace">Replace everything</button></div><div class="hint">Merge keeps your current records and adds or updates ones from the backup. Replace deletes current data first.</div></div><div class="errmsg" id="rs-err" hidden></div>`,
+    footer: `<button class="btn" data-close>Cancel</button><button class="btn primary" data-go>Restore</button>`,
+    onMount: (el, m) => {
+      let mode = 'merge';
+      el.querySelectorAll('#rs-mode button').forEach(b => b.onclick = () => { mode = b.dataset.v; el.querySelectorAll('#rs-mode button').forEach(x => x.classList.toggle('on', x === b)); });
+      $('#rs-file', el).onchange = e => { const f = e.target.files[0]; if (!f) return; const r = new FileReader(); r.onload = () => { $('#rs-text', el).value = r.result; }; r.readAsText(f); };
+      el.querySelector('[data-go]').onclick = async () => {
+        const err = $('#rs-err', el);
+        err.hidden = true;
+        let obj;
+        try { obj = JSON.parse($('#rs-text', el).value); } catch { err.textContent = "That isn't valid JSON. Choose the file again or paste the full backup."; err.hidden = false; return; }
+        if (!obj || obj.app !== 'my-life-os' || !obj.data) { err.textContent = "This doesn't look like a My Life OS backup."; err.hidden = false; return; }
+        if (mode === 'replace' && !(await confirmBox({ title: 'Replace all data?', message: 'Everything currently saved will be deleted and replaced with the backup.', okText: 'Replace' }))) return;
+        try {
+          await Sync.whenIdle();
+          let vaultSkipped = false;
+          for (const s of STORES.filter(x => x !== 'meta')) {
+            if (s === 'vault') {
+              const bh = (Array.isArray(obj.data.vault) ? obj.data.vault : []).find(x => x && x.id === 'header'), lh = byId('vault', 'header');
+              if (mode === 'merge' && bh && lh && bh.kid !== lh.kid) { vaultSkipped = true; continue; }
+              if (mode === 'replace') Vault.lock();
+            }
+            const arr = (Array.isArray(obj.data[s]) ? obj.data[s].filter(x => x && x.id) : []).map(x => ({ ...x, updatedAt: nextTs(x.updatedAt) }));
+            if (mode === 'replace') {
+              const keep = new Set(arr.map(x => x.id));
+              const gone = S.data[s].filter(x => !keep.has(x.id));
+              await DB.clear(s);
+              S.data[s] = [];
+              for (const r of gone) await Sync.track(s, r.id, 'del', r);
+            }
+            if (arr.length) { await DB.putMany(s, arr); for (const r of arr) await Sync.track(s, r.id, 'put'); }
+            const map = new Map(S.data[s].map(x => [x.id, x]));
+            arr.forEach(x => map.set(x.id, x));
+            S.data[s] = [...map.values()];
+          }
+          if (obj.settings) {
+            S.settings = Object.assign(clone(DEFAULT_SETTINGS), mode === 'merge' ? S.settings : {}, obj.settings, { id: 'settings', notified: S.settings.notified || {}, onboarded: true });
+            await saveSettings();
+          }
+          for (const k in fmtCache) delete fmtCache[k];
+          m.close();
+          hooks.applyTheme && hooks.applyTheme();
+          hooks.applyShell && hooks.applyShell();
+          refresh();
+          toast(vaultSkipped ? 'Backup restored. Its Vault was skipped because this device already has a different one. Use Replace to switch.' : 'Backup restored', vaultSkipped ? 'warn' : 'good');
+        } catch (e) { console.error(e); err.textContent = 'Restore failed while writing to storage.'; err.hidden = false; }
+      };
+    },
+  });
+}
+
+export async function performDeviceErase({ scope = 'device' } = {}) {
+  const signedIn = !!Sync.user;
+  if (signedIn && scope === 'cloud') {
+    await Sync.eraseCloud();
+  }
+  if (scope === 'device') {
+    if (signedIn) await Sync.signOut({ quiet: true });
+    Sync.forgetDevice();
+  }
+  Vault.lock();
+  for (const s of [...STORES, 'outbox']) { await DB.clear(s); if (S.data[s]) S.data[s] = []; }
+  const keepDevice = Sync.deviceFields(S.settings);
+  S.settings = Object.assign(clone(DEFAULT_SETTINGS), { sidebarCollapsed: keepDevice.sidebarCollapsed });
+  Sync.settingsBaseline(true);
+  lsSet('listsSeeded', false);
+  await saveSettings();
+  await ensureDefaultLists();
+  hooks.applyTheme && hooks.applyTheme();
+  hooks.applyShell && hooks.applyShell();
+}
+
+export function eraseAll() {
+  const signedIn = !!Sync.user;
+  openModal({
+    title: 'Erase all data?',
+    size: 'sm',
+    body: `<p class="muted">This deletes every transaction, task, habit, goal, note, journal entry, event, list and setting${signedIn ? '' : ' in this browser'}. Export a backup first if you might need it.</p>
+      ${signedIn ? `<div class="field"><label>What to erase</label><div class="seg" id="er-scope"><button class="on" data-v="device">This device only</button><button data-v="cloud">This device and the cloud</button></div><div class="hint" id="er-hint"></div></div>` : ''}
+      <div class="field"><label for="er-c">Type DELETE to confirm</label><input class="input" id="er-c" autocomplete="off"></div><div class="errmsg" id="er-err" hidden></div>`,
+    footer: `<button class="btn" data-close>Cancel</button><button class="btn danger solid" data-er disabled>Erase everything</button>`,
+    onMount: (el, m) => {
+      const b = el.querySelector('[data-er]');
+      let scope = 'device';
+      const hint = () => {
+        const h = $('#er-hint', el);
+        if (h) h.textContent = scope === 'device' ? "Your cloud copy is kept. This device is signed out of cloud sync, so the data isn't downloaded again straight away." : 'Deletes the cloud copy too. Your other devices remove the data the next time they sync.';
+      };
+      el.querySelectorAll('#er-scope button').forEach(x => x.onclick = () => { scope = x.dataset.v; el.querySelectorAll('#er-scope button').forEach(y => y.classList.toggle('on', y === x)); hint(); });
+      hint();
+      $('#er-c', el).oninput = e => b.disabled = e.target.value.trim() !== 'DELETE';
+      b.onclick = async () => {
+        b.disabled = true;
+        await Sync.whenIdle();
+        if (signedIn && scope === 'cloud') {
+          try { await Sync.eraseCloud(); }
+          catch (e) { const er = $('#er-err', el); er.textContent = 'Could not erase the cloud copy: ' + Sync.describeError(e) + '. Nothing was deleted.'; er.hidden = false; b.disabled = false; return; }
+        }
+        await performDeviceErase({ scope: 'device' }); // cloud already erased above if scope === 'cloud'
+        m.close();
+        go('home');
+        refresh();
+        toast(signedIn && scope === 'cloud' ? 'All data erased on this device and in the cloud' : 'All data erased on this device');
+        if (signedIn && scope === 'cloud') Sync.request('erase');
+      };
+    },
+  });
+}
+
+function openSetAppLock(isChange = false) {
+  openModal({
+    title: isChange ? 'Change App Lock PIN' : 'Enable Local App Lock',
+    size: 'sm',
+    body: `<form id="al-setup" class="stack" style="gap:12px" novalidate>
+      <p class="muted" style="font-size:13px">Locks the app screen with a PIN / passcode on reload or after inactivity. Note: App Lock protects the open UI; keep sensitive secrets in the encrypted Vault.</p>
+      ${isChange ? `<div class="field"><label for="al-old">Current PIN / passcode</label><input class="input" id="al-old" type="password" inputmode="numeric" autocomplete="off"></div>` : ''}
+      <div class="field"><label for="al-new">New PIN / passcode (4–32 chars)</label><input class="input" id="al-new" type="password" inputmode="numeric" autocomplete="off"></div>
+      <div class="field"><label for="al-rep">Repeat PIN / passcode</label><input class="input" id="al-rep" type="password" inputmode="numeric" autocomplete="off"></div>
+      <div class="field"><label for="al-to">Auto-lock after</label><select class="input" id="al-to">${[[0, 'Only on reload / manual lock'], [1, '1 minute'], [5, '5 minutes'], [15, '15 minutes']].map(([v, l]) => `<option value="${v}" ${AppLock.timeout() === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+      <div class="errmsg" id="al-setup-err" hidden></div><button type="submit" hidden></button>
+    </form>`,
+    footer: `<button class="btn" data-close>Cancel</button><button class="btn primary" data-al-save>${ic('lock')} Save PIN</button>`,
+    onMount: (el, m) => {
+      const err = $('#al-setup-err', el), btn = el.querySelector('[data-al-save]');
+      const savePin = async () => {
+        err.hidden = true;
+        const fail = t => { err.textContent = t; err.hidden = false; };
+        if (isChange) {
+          try { await AppLock.verify($('#al-old', el).value); }
+          catch (x) { return fail(x.wait ? `Too many attempts. Try again in ${x.wait} s.` : 'Current PIN is incorrect.'); }
+        }
+        const a = $('#al-new', el).value, b = $('#al-rep', el).value, to = +$('#al-to', el).value;
+        if (a.length < 4 || a.length > 32) return fail('PIN / passcode must be 4 to 32 characters.');
+        if (a !== b) return fail("The two PINs don't match.");
+        btn.disabled = true;
+        try {
+          await AppLock.setPasscode(a, to);
+          m.close();
+          refresh();
+          toast(isChange ? 'App Lock PIN updated' : 'Local App Lock enabled');
+        } catch (e) { fail(e.message); btn.disabled = false; }
+      };
+      btn.onclick = savePin;
+      el.querySelector('#al-setup').onsubmit = e => { e.preventDefault(); savePin(); };
+    },
+  });
+}
+
+VIEWS.prefs = {
+  title: 'Settings',
+  icon: 'sliders',
+  render(el) {
+    const s = S.settings;
+    const counts = STORES.filter(x => x !== 'meta').map(x => [x, S.data[x].length]);
+    const totalRecords = sum(counts, c => c[1]);
+    const catBlock = (key, label) => `<div class="field"><label>${label}</label><div class="cat-chips">${s[key].map((c, i) => `<span class="cat-chip">${esc(c)}<button data-rmcat="${key}:${i}" aria-label="Remove ${esc(c)}">${ic('x')}</button></span>`).join('')}</div><form class="row nowrap" data-addcat="${key}" style="margin-top:6px;max-width:360px"><input class="input sm" placeholder="Add ${label.toLowerCase().replace(/s$/, '')}"><button class="btn sm">Add</button></form></div>`;
+    const notif = !('Notification' in window) ? 'unsupported' : Notification.permission;
+    const alOn = AppLock.enabled();
+    const daysSinceBk = s.lastBackup ? Math.floor((Date.now() - s.lastBackup) / 864e5) : null;
+
+    el.innerHTML = `<div class="page-head"><div><h2>Settings</h2><p>Personalise My Life OS and manage your data.</p></div></div>
+      <div class="card" style="padding:0 22px">
+        <div class="set-sec"><div><h3>Profile</h3><p>Used in your greeting.</p></div><div class="stack" style="max-width:420px"><div class="field"><label for="s-name">Your name</label><input class="input" id="s-name" value="${esc(s.name)}" placeholder="Your name"></div></div></div>
+        <div class="set-sec"><div><h3>Appearance</h3><p>Theme and layout.</p></div><div class="stack"><div class="field"><label>Theme</label><div class="seg" style="max-width:360px">${[['system', 'System'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) => `<button class="${s.theme === k ? 'on' : ''}" data-theme-set="${k}">${l}</button>`).join('')}</div></div><label class="row nowrap" style="gap:10px"><button class="switch ${s.sidebarCollapsed ? 'on' : ''}" role="switch" aria-checked="${!!s.sidebarCollapsed}" data-collapse-set aria-label="Compact sidebar"></button>Compact sidebar (icons only)</label></div></div>
+        <div class="set-sec"><div><h3>Local App Lock</h3><p>Protect this browser session with a PIN / passcode.</p></div><div class="stack" style="gap:12px;max-width:560px">
+          <div class="row"><span class="pill ${alOn ? 'good' : ''}"><span class="dot"></span>${alOn ? 'App Lock enabled' : 'App Lock off'}</span>${alOn ? `<button class="btn sm" data-al-locknow>${ic('lock')} Lock now</button><button class="btn sm" data-al-chg>Change PIN</button><button class="btn sm danger" data-al-off>Turn off</button>` : `<button class="btn sm primary" data-al-on>${ic('lock')} Set PIN / passcode</button>`}</div>
+          ${alOn ? `<div class="field" style="max-width:260px"><label for="al-timeout">Auto-lock timeout</label><select class="input sm" id="al-timeout">${[[0, 'Only on reload / manual lock'], [1, '1 minute'], [5, '5 minutes'], [15, '15 minutes']].map(([v, l]) => `<option value="${v}" ${AppLock.timeout() === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>` : ''}
+          <p class="muted" style="font-size:12.5px">App Lock prevents casual access to the app UI when your browser is left open. Non-Vault IndexedDB data stays unencrypted on disk; keep passwords and private secrets in the <b>Vault</b>.</p>
+        </div></div>
+        <div class="set-sec"><div><h3>Regional</h3><p>Currency, dates and calendar.</p></div><div class="frow" style="max-width:600px"><div class="field"><label for="s-cur">Currency</label><select class="input" id="s-cur">${Object.entries(CURRENCIES).map(([c, [sym]]) => `<option value="${c}" ${c === s.currency ? 'selected' : ''}>${c} (${sym})</option>`).join('')}</select></div><div class="field"><label for="s-df">Date format</label><select class="input" id="s-df">${['DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD', 'D MMM YYYY'].map(f => `<option ${f === s.dateFormat ? 'selected' : ''}>${f}</option>`).join('')}</select></div><div class="field"><label for="s-ws">First day of week</label><select class="input" id="s-ws">${[[1, 'Monday'], [0, 'Sunday'], [6, 'Saturday']].map(([v, l]) => `<option value="${v}" ${+s.weekStart === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div></div>
+        <div class="set-sec"><div><h3>Opening balance</h3><p>The money you had when you started using My Life OS.</p></div><div class="row"><div style="flex:1;min-width:200px">${F.opening() ? `<b>${money(F.opening())}</b> <span class="muted">as of ${esc(D.fmt(s.openingDate))}</span>` : '<span class="muted">Not set. Your balance counts only the transactions you add.</span>'}</div><button class="btn" data-opening>${F.opening() ? 'Edit' : 'Set opening balance'}</button></div></div>
+        <div class="set-sec"><div><h3>Categories</h3><p>Removing a category keeps existing records unchanged.</p></div><div class="stack" style="gap:18px">${catBlock('expenseCats', 'Expense categories')}${catBlock('incomeCats', 'Income categories')}${catBlock('methods', 'Payment methods')}${catBlock('taskCats', 'Task categories')}${catBlock('noteFolders', 'Note folders')}</div></div>
+        <div class="set-sec"><div><h3>Dashboard</h3><p>Choose and order widgets.</p></div><div><button class="btn" data-cust>${ic('sliders')} Customize dashboard</button></div></div>
+        <div class="set-sec"><div><h3>Reminders</h3><p>How task and event reminders work.</p></div><div class="stack" style="max-width:560px"><p style="font-size:13.5px">Reminders appear as in-app alerts and in the bell menu <b>while My Life OS is open in a browser tab</b>. There is no server, so nothing can notify you when the app is closed.</p><div class="row"><span class="pill ${notif === 'granted' ? 'good' : notif === 'denied' ? 'bad' : ''}">Browser notifications: ${notif === 'granted' ? 'On' : notif === 'denied' ? 'Blocked' : notif === 'unsupported' ? 'Not available here' : 'Off'}</span>${notif === 'default' ? '<button class="btn sm" data-notif>Turn on browser notifications</button>' : ''}</div>${notif === 'denied' || notif === 'unsupported' ? '<p class="muted" style="font-size:12.5px">This view doesn\'t allow system notifications. In-app reminders still work.</p>' : ''}</div></div>
+        <div class="set-sec" id="pwa-sec"><div><h3>Install app</h3><p>Add My Life OS to your home screen or desktop. It opens in its own window and works offline.</p></div><div class="stack" id="pwa-body" style="gap:12px"></div></div>
+        <div class="set-sec" id="sync-sec"><div><h3>Cloud sync</h3><p>Optional. Keep a copy in your own Supabase project and sync it across devices. The app keeps working offline either way.</p></div><div class="stack" id="sync-body" style="gap:16px"></div></div>
+        <div class="set-sec"><div><h3>Your data</h3><p>Stored privately in this browser.</p></div><div class="stack" style="gap:16px">
+          <div class="banner ${DB.ok ? '' : 'bad'}" style="margin:0">${ic(DB.ok ? 'database' : 'alert')}<span>${DB.ok ? `<b>${totalRecords}</b> records saved in this browser's IndexedDB. ${Sync.user ? `Cloud sync is on (${esc(Sync.user.email || '')}), so changes are also copied to your Supabase project.` : 'Data stays on this device and is not synced.'} Clearing site data or using another browser/device means starting empty, so <b>back up regularly</b>.` : 'Browser storage is unavailable here (private mode or blocked). Changes will be lost when you close the tab. Export a backup before leaving.'}</span></div>
+          <div class="row"><button class="btn primary" data-backup>${ic('download')} Export full backup (JSON)</button><button class="btn" data-restore>${ic('upload')} Restore from backup</button><button class="btn" data-csvtx>${ic('download')} Transactions CSV / Excel</button></div>
+          ${s.lastBackup ? `<p class="${backupReminderDue() ? 'warn' : 'muted'}" style="font-size:12.5px">Last backup exported ${new Date(s.lastBackup).toLocaleString()} (${daysSinceBk} day${daysSinceBk === 1 ? '' : 's'} ago)${daysSinceBk >= 30 ? ' — 30-day backup due.' : ''}</p>` : '<p class="warn" style="font-size:12.5px">You haven\'t exported a backup yet.</p>'}
+          <div class="row" style="padding-top:12px;border-top:1px solid var(--border)"><div style="flex:1;min-width:220px"><b>Demo data</b><p class="muted" style="font-size:12.5px">Sample records to explore features. Each is marked as demo and can be removed without touching your own data.</p></div>${hasDemo() ? '<button class="btn" data-rmdemo>Remove demo data</button>' : '<button class="btn" data-demo>Load demo data</button>'}</div>
+          <div class="row" style="padding-top:12px;border-top:1px solid var(--border)"><div style="flex:1;min-width:220px"><b class="bad">Erase everything</b><p class="muted" style="font-size:12.5px">Permanently delete all records and settings from this browser.</p></div><button class="btn danger" data-erase>${ic('trash')} Erase all data</button></div>
+        </div></div>
+        <div class="set-sec"><div><h3>Shortcuts</h3><p>Move faster with the keyboard.</p></div><div class="table-wrap"><table class="tbl" style="max-width:420px"><tbody>${[['N', 'Quick add menu'], ['/ or Ctrl K', 'Search everything'], ['G then D/F/T/H', 'Go to Dashboard / Finance / Tasks / Habits'], ['Esc', 'Close dialogs']].map(([k, l]) => `<tr><td><span class="tag num">${k}</span></td><td>${l}</td></tr>`).join('')}</tbody></table></div></div>
+      </div>`;
+
+    const set = async (k, v) => { S.settings[k] = v; for (const x in fmtCache) delete fmtCache[x]; await saveSettings(); };
+    $('#s-name', el).onchange = async e => { await set('name', e.target.value.trim()); toast('Name saved'); };
+    el.querySelectorAll('[data-theme-set]').forEach(b => b.onclick = async () => { await set('theme', b.dataset.themeSet); hooks.applyTheme && hooks.applyTheme(); refresh(); });
+    el.querySelector('[data-collapse-set]').onclick = async () => { await set('sidebarCollapsed', !s.sidebarCollapsed); hooks.applyShell && hooks.applyShell(); refresh(); };
+    $('#s-cur', el).onchange = async e => { await set('currency', e.target.value); refresh(); toast('Currency updated'); };
+    $('#s-df', el).onchange = async e => { await set('dateFormat', e.target.value); refresh(); };
+    $('#s-ws', el).onchange = async e => { await set('weekStart', +e.target.value); refresh(); };
+    el.querySelectorAll('[data-rmcat]').forEach(b => b.onclick = async () => { const [k, i] = b.dataset.rmcat.split(':'); if (s[k].length <= 1) return toast('Keep at least one.', 'warn'); s[k].splice(+i, 1); await saveSettings(); refresh(); });
+    el.querySelectorAll('[data-addcat]').forEach(f => f.onsubmit = async e => { e.preventDefault(); const v = f.querySelector('input').value.trim(); const k = f.dataset.addcat; if (!v) return; if (s[k].some(x => x.toLowerCase() === v.toLowerCase())) return toast('That already exists.', 'warn'); s[k].push(v); await saveSettings(); refresh(); });
+    el.querySelector('[data-cust]').onclick = customizeDashboard;
+
+    // App Lock controls
+    const alOnBtn = el.querySelector('[data-al-on]'); if (alOnBtn) alOnBtn.onclick = () => openSetAppLock(false);
+    const alChgBtn = el.querySelector('[data-al-chg]'); if (alChgBtn) alChgBtn.onclick = () => openSetAppLock(true);
+    const alLockNow = el.querySelector('[data-al-locknow]'); if (alLockNow) alLockNow.onclick = () => AppLock.lock('Locked manually');
+    const alOffBtn = el.querySelector('[data-al-off]');
+    if (alOffBtn) alOffBtn.onclick = () => {
+      openModal({
+        title: 'Turn off App Lock?',
+        size: 'sm',
+        body: `<form id="al-off-f" class="stack" style="gap:10px" novalidate><p class="muted">Enter your current PIN / passcode to disable Local App Lock.</p><div class="field"><label for="al-off-pin">Current PIN / passcode</label><input class="input" id="al-off-pin" type="password" inputmode="numeric" autofocus></div><div class="errmsg" id="al-off-err" hidden></div><button type="submit" hidden></button></form>`,
+        footer: `<button class="btn" data-close>Cancel</button><button class="btn danger" data-off-ok>Turn off</button>`,
+        onMount: (mel, mm) => {
+          const err = $('#al-off-err', mel), okBtn = mel.querySelector('[data-off-ok]');
+          const run = async () => {
+            err.hidden = true;
+            try {
+              await AppLock.verify($('#al-off-pin', mel).value);
+              AppLock.disable();
+              mm.close();
+              refresh();
+              toast('Local App Lock disabled', 'info');
+            } catch (x) {
+              err.textContent = x.wait ? `Too many attempts. Try again in ${x.wait} s.` : 'Incorrect PIN / passcode.';
+              err.hidden = false;
+            }
+          };
+          okBtn.onclick = run;
+          mel.querySelector('#al-off-f').onsubmit = e => { e.preventDefault(); run(); };
+        },
+      });
+    };
+    const alTo = $('#al-timeout', el);
+    if (alTo) alTo.onchange = e => { AppLock.setTimeoutMin(+e.target.value); toast('Auto-lock timeout updated'); };
+
+    const nb = el.querySelector('[data-notif]');
+    if (nb) nb.onclick = async () => { try { const p = await Notification.requestPermission(); toast(p === 'granted' ? 'Browser notifications on' : 'Notifications were not allowed', p === 'granted' ? 'good' : 'warn'); } catch { toast('Notifications are not available here', 'warn'); } refresh(); };
+    el.querySelector('[data-backup]').onclick = exportBackup;
+    el.querySelector('[data-restore]').onclick = restoreBackup;
+    el.querySelector('[data-csvtx]').onclick = () => exportTransactions(S.data.tx);
+    const ld = el.querySelector('[data-demo]'); if (ld) ld.onclick = loadDemo;
+    const rd = el.querySelector('[data-rmdemo]'); if (rd) rd.onclick = removeDemo;
+    el.querySelector('[data-erase]').onclick = eraseAll;
+    el.querySelectorAll('[data-opening]').forEach(b => b.onclick = openOpeningBalance);
+    Sync.renderSettings($('#sync-body', el));
+    PWA.renderSettings($('#pwa-body', el));
+  },
+};

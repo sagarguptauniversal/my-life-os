@@ -3,13 +3,14 @@ import { S, STORES, DEFAULT_SETTINGS } from '../state.js';
 import { $, esc, D, sum, clone, lsSet, fmtCache, CURRENCIES, money } from '../core/utils.js';
 import { ic } from '../core/icons.js';
 import { toast, openModal, confirmBox, exportModal } from '../core/ui.js';
-import { DB, saveSettings, byId, nextTs } from '../db.js';
+import { DB, saveSettings, byId, nextTs, setSnapshot, clearSnapshots } from '../db.js';
 import { F } from '../domain/finance.js';
 import { backupReminderDue } from '../domain/reminders.js';
 import { openOpeningBalance } from '../modals.js';
 import { customizeDashboard } from './dashboard.js';
 import { exportTransactions } from './finance.js';
 import { Vault } from '../vault.js';
+import { buildBackupPayload, encryptBackup, decryptBackup, isEncryptedBackup } from '../backup.js';
 import { AppLock } from '../applock.js';
 import { Sync } from '../sync.js';
 import { PWA } from '../pwa.js';
@@ -20,32 +21,141 @@ const hooks = { applyTheme: null, applyShell: null };
 export function registerSettingsHooks(h) { Object.assign(hooks, h); }
 
 export function exportBackup() {
-  const data = {};
-  STORES.filter(s => s !== 'meta').forEach(s => data[s] = S.data[s]);
-  const settings = clone(S.settings);
-  delete settings.notified;
-  const json = JSON.stringify({ app: 'my-life-os', version: 1, exportedAt: new Date().toISOString(), settings, data }, null, 1);
-  S.settings.lastBackup = Date.now();
-  S.settings.backupDismissedAt = 0;
-  saveSettings();
-  exportModal('Full backup', `my-life-os-backup-${D.today()}.json`, json, 'application/json');
+  const canEncrypt = Vault.supported();
+  const payload = buildBackupPayload();
+  let mode = canEncrypt ? 'enc' : 'plain';
+  openModal({
+    title: 'Export full backup',
+    size: 'sm',
+    body: `<form id="bk-form" class="stack" style="gap:14px" novalidate>
+      <div class="field">
+        <label>Backup format</label>
+        <div class="seg" id="bk-mode">
+          <button type="button" class="${mode === 'enc' ? 'on' : ''}" data-v="enc" ${canEncrypt ? '' : 'disabled'}>Encrypted (recommended)</button>
+          <button type="button" class="${mode === 'plain' ? 'on' : ''}" data-v="plain">Plain JSON</button>
+        </div>
+        <div class="hint" id="bk-hint"></div>
+      </div>
+      <div id="bk-pw-fields" class="stack" style="gap:12px" ${mode === 'enc' ? '' : 'hidden'}>
+        <div class="field"><label for="bk-pw">Backup password (min 8 chars)</label><input class="input" type="password" id="bk-pw" autocomplete="new-password"><div class="vt-meter"><i></i></div><div class="hint" id="bk-pw-lbl"></div></div>
+        <div class="field"><label for="bk-pw2">Repeat backup password</label><input class="input" type="password" id="bk-pw2" autocomplete="new-password"></div>
+      </div>
+      <div class="errmsg" id="bk-err" hidden></div>
+      <button type="submit" hidden></button>
+    </form>`,
+    footer: `<button class="btn" data-close>Cancel</button><button class="btn primary" data-bk-go>${ic('download')} Export</button>`,
+    onMount: (el, m) => {
+      const pwFields = $('#bk-pw-fields', el), hint = $('#bk-hint', el), err = $('#bk-err', el);
+      const pw = $('#bk-pw', el), pw2 = $('#bk-pw2', el), meter = el.querySelector('.vt-meter'), lbl = $('#bk-pw-lbl', el);
+      const goBtn = el.querySelector('[data-bk-go]');
+
+      const syncMode = () => {
+        el.querySelectorAll('#bk-mode button').forEach(b => b.classList.toggle('on', b.dataset.v === mode));
+        pwFields.hidden = mode !== 'enc';
+        hint.textContent = mode === 'enc'
+          ? 'Encrypts all data and settings with AES-256-GCM (600,000 PBKDF2 rounds). Safe for cloud drives. There is no password recovery.'
+          : (canEncrypt ? 'Unencrypted JSON (Vault items remain encrypted). Store only in a private location.' : 'Encrypted backups require https or localhost. Exporting plain JSON.');
+        err.hidden = true;
+      };
+      el.querySelectorAll('#bk-mode button').forEach(b => b.onclick = () => { if (!b.disabled) { mode = b.dataset.v; syncMode(); if (mode === 'enc') pw.focus(); } });
+      pw.addEventListener('input', () => {
+        const v = pw.value, r = Vault.rate(v);
+        meter.firstElementChild.style.width = v ? r.pct + '%' : '0';
+        meter.firstElementChild.style.background = `var(--${r.cls})`;
+        lbl.textContent = v ? r.label : '';
+        lbl.className = 'hint ' + (v ? r.cls : '');
+      });
+      syncMode();
+
+      const run = async () => {
+        err.hidden = true;
+        const fail = t => { err.textContent = t; err.hidden = false; };
+        let content, filename, title;
+        if (mode === 'enc') {
+          if (pw.value.length < 8) return fail('Backup password must be at least 8 characters.');
+          if (pw.value !== pw2.value) return fail("The two passwords don't match.");
+          goBtn.disabled = true;
+          goBtn.textContent = 'Encrypting…';
+          try {
+            content = await encryptBackup(payload, pw.value);
+            filename = `my-life-os-backup-${D.today()}.enc.json`;
+            title = 'Encrypted full backup';
+          } catch (e) {
+            fail(e.message || 'Could not encrypt backup.');
+            goBtn.disabled = false;
+            goBtn.innerHTML = `${ic('download')} Export`;
+            return;
+          }
+        } else {
+          content = JSON.stringify(payload, null, 1);
+          filename = `my-life-os-backup-${D.today()}.json`;
+          title = 'Full backup';
+        }
+        S.settings.lastBackup = Date.now();
+        S.settings.backupDismissedAt = 0;
+        await saveSettings();
+        m.close();
+        refresh();
+        exportModal(title, filename, content, 'application/json');
+      };
+
+      goBtn.onclick = run;
+      el.querySelector('#bk-form').onsubmit = e => { e.preventDefault(); run(); };
+    },
+  });
 }
 
 export function restoreBackup() {
   openModal({
     title: 'Restore from backup',
     size: 'lg',
-    body: `<p class="muted">Choose a backup file exported from My Life OS, or paste its contents.</p><input type="file" accept=".json,application/json" id="rs-file" class="input" style="padding:6px"><textarea class="input code-out" id="rs-text" placeholder="…or paste backup JSON here" style="min-height:140px"></textarea><div class="field"><label>How to restore</label><div class="seg" id="rs-mode"><button class="on" data-v="merge">Merge with current data</button><button data-v="replace">Replace everything</button></div><div class="hint">Merge keeps your current records and adds or updates ones from the backup. Replace deletes current data first.</div></div><div class="errmsg" id="rs-err" hidden></div>`,
+    body: `<p class="muted">Choose a backup file (plain or encrypted) exported from My Life OS, or paste its contents.</p>
+      <input type="file" accept=".json,application/json" id="rs-file" class="input" style="padding:6px">
+      <textarea class="input code-out" id="rs-text" placeholder="…or paste backup JSON here" style="min-height:140px"></textarea>
+      <div class="field" id="rs-pw-wrap" hidden>
+        <label for="rs-pw">Backup password</label>
+        <input class="input" type="password" id="rs-pw" autocomplete="off" placeholder="Enter the password used to encrypt this backup">
+        <div class="hint">This backup is encrypted. Enter its password to decrypt and restore.</div>
+      </div>
+      <div class="field"><label>How to restore</label><div class="seg" id="rs-mode"><button class="on" data-v="merge">Merge with current data</button><button data-v="replace">Replace everything</button></div><div class="hint">Merge keeps your current records and adds or updates ones from the backup. Replace deletes current data first.</div></div>
+      <div class="errmsg" id="rs-err" hidden></div>`,
     footer: `<button class="btn" data-close>Cancel</button><button class="btn primary" data-go>Restore</button>`,
     onMount: (el, m) => {
       let mode = 'merge';
+      const txt = $('#rs-text', el), pwWrap = $('#rs-pw-wrap', el), pwInp = $('#rs-pw', el), err = $('#rs-err', el), goBtn = el.querySelector('[data-go]');
+      const checkEncryptedHint = () => {
+        try {
+          const parsed = JSON.parse(txt.value);
+          pwWrap.hidden = !isEncryptedBackup(parsed);
+        } catch {
+          pwWrap.hidden = true;
+        }
+      };
       el.querySelectorAll('#rs-mode button').forEach(b => b.onclick = () => { mode = b.dataset.v; el.querySelectorAll('#rs-mode button').forEach(x => x.classList.toggle('on', x === b)); });
-      $('#rs-file', el).onchange = e => { const f = e.target.files[0]; if (!f) return; const r = new FileReader(); r.onload = () => { $('#rs-text', el).value = r.result; }; r.readAsText(f); };
-      el.querySelector('[data-go]').onclick = async () => {
-        const err = $('#rs-err', el);
+      $('#rs-file', el).onchange = e => { const f = e.target.files[0]; if (!f) return; const r = new FileReader(); r.onload = () => { txt.value = r.result; checkEncryptedHint(); if (!pwWrap.hidden) pwInp.focus(); }; r.readAsText(f); };
+      txt.addEventListener('input', checkEncryptedHint);
+
+      goBtn.onclick = async () => {
         err.hidden = true;
         let obj;
-        try { obj = JSON.parse($('#rs-text', el).value); } catch { err.textContent = "That isn't valid JSON. Choose the file again or paste the full backup."; err.hidden = false; return; }
+        try { obj = JSON.parse(txt.value); } catch { err.textContent = "That isn't valid JSON. Choose the file again or paste the full backup."; err.hidden = false; return; }
+        if (isEncryptedBackup(obj)) {
+          pwWrap.hidden = false;
+          if (!pwInp.value) { err.textContent = 'Enter the password to decrypt this backup.'; err.hidden = false; pwInp.focus(); return; }
+          goBtn.disabled = true;
+          goBtn.textContent = 'Decrypting…';
+          try { obj = await decryptBackup(obj, pwInp.value); }
+          catch (e) {
+            err.textContent = e.message || 'Could not decrypt backup.';
+            err.hidden = false;
+            goBtn.disabled = false;
+            goBtn.textContent = 'Restore';
+            pwInp.select();
+            return;
+          }
+          goBtn.disabled = false;
+          goBtn.textContent = 'Restore';
+        }
         if (!obj || obj.app !== 'my-life-os' || !obj.data) { err.textContent = "This doesn't look like a My Life OS backup."; err.hidden = false; return; }
         if (mode === 'replace' && !(await confirmBox({ title: 'Replace all data?', message: 'Everything currently saved will be deleted and replaced with the backup.', okText: 'Replace' }))) return;
         try {
@@ -62,10 +172,11 @@ export function restoreBackup() {
               const keep = new Set(arr.map(x => x.id));
               const gone = S.data[s].filter(x => !keep.has(x.id));
               await DB.clear(s);
+              clearSnapshots(s);
               S.data[s] = [];
               for (const r of gone) await Sync.track(s, r.id, 'del', r);
             }
-            if (arr.length) { await DB.putMany(s, arr); for (const r of arr) await Sync.track(s, r.id, 'put'); }
+            if (arr.length) { await DB.putMany(s, arr); arr.forEach(r => setSnapshot(s, r)); for (const r of arr) await Sync.track(s, r.id, 'put'); }
             const map = new Map(S.data[s].map(x => [x.id, x]));
             arr.forEach(x => map.set(x.id, x));
             S.data[s] = [...map.values()];

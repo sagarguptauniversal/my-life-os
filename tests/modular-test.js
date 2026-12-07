@@ -210,7 +210,50 @@ function walkFiles(dir, base = dir) {
     JSON.stringify(mergeTest.subtasks)
   );
 
-  /* ---------- 7. Local App Lock ---------- */
+  /* ---------- 7. Password-protected (encrypted) full JSON backup & restore ---------- */
+  await p.evaluate(async () => {
+    await save('notes', { title: 'Private Backup Secret', body: 'SECRET_TOKEN_999', folder: 'Personal', tags: [] }, { silent: true });
+  });
+  await p.goto(APP + '#prefs');
+  await p.waitForSelector('[data-backup]');
+  await p.click('[data-backup]');
+  await p.waitForSelector('#bk-pw');
+  await p.fill('#bk-pw', 'BackupPassphrase!2026');
+  await p.fill('#bk-pw2', 'BackupPassphrase!2026');
+  await p.click('.modal [data-bk-go]');
+  await p.waitForSelector('.modal textarea.code-out');
+  const encJson = await p.inputValue('.modal textarea.code-out');
+  const encParsed = JSON.parse(encJson);
+  check(
+    encParsed.app === 'my-life-os-encrypted' &&
+    encParsed.cipher === 'AES-GCM-256' &&
+    encParsed.iter === 600000 &&
+    !/Private Backup Secret|SECRET_TOKEN_999|Internet Plan/.test(encJson),
+    'Encrypted full backup produces AES-GCM-256 envelope with zero plaintext data'
+  );
+  await p.keyboard.press('Escape');
+  await sleep(200);
+
+  // Clear local notes/tx and test restore (wrong password rejected, right password restores)
+  await p.evaluate(async () => {
+    await DB.clear('notes');
+    S.data.notes = [];
+  });
+  await p.click('[data-restore]');
+  await p.waitForSelector('#rs-text');
+  await p.fill('#rs-text', encJson);
+  await p.waitForSelector('#rs-pw:not([hidden])');
+  await p.fill('#rs-pw', 'WrongPassphrase');
+  await p.click('.modal [data-go]');
+  await sleep(700);
+  check(/Wrong backup password/i.test(await p.textContent('#rs-err')), 'Encrypted backup restore rejects wrong password');
+  await p.fill('#rs-pw', 'BackupPassphrase!2026');
+  await p.click('.modal [data-go]');
+  await p.waitForSelector('.modal #rs-text', { state: 'detached', timeout: 10000 });
+  const restoredNote = await p.evaluate(() => S.data.notes.find(n => n.title === 'Private Backup Secret'));
+  check(restoredNote && restoredNote.body === 'SECRET_TOKEN_999', 'Encrypted backup restore with right password restores full data');
+
+  /* ---------- 8. Local App Lock ---------- */
   await p.goto(APP + '#prefs');
   await p.waitForSelector('[data-al-on]');
   await p.click('[data-al-on]');

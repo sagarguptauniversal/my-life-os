@@ -3,7 +3,7 @@
 ## Automated Suites (Modular Refactor & Hardening)
 
 Run static/browser tests from `tests/`:
-- `tests/modular-test.js` — verifies modular file layout, zero inline `<script>`/`<style>`/`onclick`, valid SRI hashes on `vendor/` and `supabase-js`, strict CSP headers in `index.html`, `_headers`, and `vercel.json`, `sw.js` precache completeness, Local App Lock (set/lock/unlock/wrong-PIN/forgot-reset), recurring transactions generation & no-duplicate behavior, 3-way conflict merging (`habits.log` & `tasks.subtasks`), 30-day backup reminder, outbox pending indicator, and Sync Config export/import.
+- `tests/modular-test.js` — verifies modular file layout, zero inline `<script>`/`<style>`/`onclick`, valid SRI hashes on `vendor/` and `supabase-js`, strict CSP headers in `index.html`, `_headers`, and `vercel.json`, `sw.js` precache completeness, Local App Lock (set/lock/unlock/wrong-PIN/forgot-reset), password-protected encrypted full JSON backup & restore, recurring transactions generation & no-duplicate behavior, 3-way conflict merging (`habits.log` & `tasks.subtasks`), 30-day backup reminder, outbox pending indicator, and Sync Config export/import.
 - `tests/brand-test.js` — icon/logo resolution, light & dark modes, desktop (1280px) & phone (390px) layout checks.
 - `tests/opening-test.js` — opening balance & savings pot overflow warnings, mobile layout.
 - `tests/vault-test.js` — AES-256-GCM encryption at rest, AAD tamper rejection, auto-lock, password change, mobile layout.

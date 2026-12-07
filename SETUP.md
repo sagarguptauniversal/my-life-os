@@ -16,6 +16,7 @@ my-life-os/
 │   ├── theme-boot.js       ← early theme paint + splash fallback
 │   ├── state.js            ← shared app state and store constants
 │   ├── db.js               ← IndexedDB wrapper (`my-life-os` v3) + CRUD
+│   ├── backup.js           ← password-protected (AES-256-GCM) backup encryption/decryption
 │   ├── vault.js            ← Web Crypto AES-256-GCM / PBKDF2 Vault
 │   ├── applock.js          ← Local App Lock (salted PBKDF2 PIN/passcode)
 │   ├── sync.js             ← Supabase sync engine, 3-way merging, TOTP MFA
@@ -116,7 +117,7 @@ The My Life OS vector sprite lives in `index.html` (`#bk-sprite`) and is reused 
 
 - **Pending outbox indicator:** The top-bar sync chip displays a badge whenever local edits are waiting in the outbox, and closing the tab (`beforeunload`), signing out, or disconnecting warns if unsynced edits are still pending.
 - **Conflict resolution:** Scalar edits use last-write-wins (`updatedAt`). Concurrent offline edits to `habits.log`, `tasks.subtasks`, `goals.milestones`/`updates`, `lists.items`, and `savings.contributions` perform a 3-way merge using the pre-edit outbox snapshot so edits from both devices are preserved.
-- **30-day backup reminder:** If you haven't exported a JSON backup in 30+ days, a reminder appears on the Dashboard and in Notifications.
+- **30-day backup reminder & encrypted backups:** If you haven't exported a JSON backup in 30+ days, a reminder appears on the Dashboard and in Notifications. **Settings → Export full backup** supports password-protected encrypted backups (`*.enc.json`, AES-256-GCM + 600,000-round PBKDF2-SHA-256) safe for cloud drives, as well as plain JSON backups.
 - **Recurring transactions:** In Finance, transactions can repeat Daily, Weekly, Monthly, or Yearly (with optional end date). Due occurrences are materialized automatically with deterministic IDs so multi-device sync never duplicates them.
 
 ## Troubleshooting

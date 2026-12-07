@@ -24,6 +24,7 @@ const SHELL_FILES = [
   './js/theme-boot.js',
   './js/state.js',
   './js/db.js',
+  './js/backup.js',
   './js/vault.js',
   './js/applock.js',
   './js/sync.js',

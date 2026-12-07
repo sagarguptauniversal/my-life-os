@@ -5,6 +5,7 @@ import { ic, Brand } from './core/icons.js';
 import { toast, modalStack, getDL, stripMd, setUI, ui } from './core/ui.js';
 import { DB, loadAll, saveSettings, save, removeItem, byId, registerDBHooks } from './db.js';
 import { Vault, registerVaultHooks } from './vault.js';
+import { encryptBackup, decryptBackup } from './backup.js';
 import { AppLock, registerAppLockHooks } from './applock.js';
 import { Sync, registerSyncHooks } from './sync.js';
 import { PWA } from './pwa.js';
@@ -243,6 +244,7 @@ Object.assign(window, {
   refresh, go, setUI, ui, lsGet, lsSet,
   openContribution, openTx, openTask, openHabit, openGoal, openEvent,
   searchAll, loadDemo, removeDemo, processRecurringTx,
+  encryptBackup, decryptBackup,
 });
 
 async function boot() {

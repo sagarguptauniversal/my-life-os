@@ -323,6 +323,110 @@ async function inspectLayout(page) {
   if (r.overlayIssues.length || r.docOverflow > 1) overlayFails.push('applock:' + JSON.stringify(r));
 
   check(overlayFails.length === 0, 'Search dropdown, Notifications, all modals, and App Lock fit 320px cleanly', overlayFails.join('; '));
+
+  // 7. Regression checks: Habits mobile KPI ring SVG scaling & Tasks metadata icon alignment
+  await p.evaluate(async () => { await AppLock.disable(); });
+  await p.setViewportSize({ width: 360, height: 800 });
+  await p.goto(APP + '#habits');
+  await sleep(200);
+  const habitsOk = await p.evaluate(() => {
+    const cards = [...document.querySelectorAll('.kpis.k4 .kpi')];
+    const ringEl = document.querySelector('.kpis.k4 .kpi .ring');
+    const svg = ringEl && ringEl.querySelector('svg');
+    if (cards.length !== 4 || !ringEl || !svg) return { ok: false, reason: 'missing kpis/ring' };
+    const vb = svg.getAttribute('viewBox');
+    const rr = ringEl.getBoundingClientRect(), sr = svg.getBoundingClientRect(), kr = cards[0].getBoundingClientRect();
+    const cardsFit = cards.every(c => c.getBoundingClientRect().right <= window.innerWidth && c.scrollWidth <= c.clientWidth + 2);
+    const svgInside = !!vb && sr.width > 0 && Math.abs(sr.width - rr.width) < 1 && Math.abs(sr.height - rr.height) < 1 && sr.right <= kr.right + 1;
+    return { ok: cardsFit && svgInside, vb, rr: [rr.width, rr.height], sr: [sr.width, sr.height] };
+  });
+  await p.screenshot({ path: path.join(OUT, 'mobile-habits.png') });
+  check(habitsOk.ok, 'Habits top 4 KPI cards & SVG progress ring render unclipped on 360px mobile', JSON.stringify(habitsOk));
+
+  await p.evaluate(async () => {
+    const g = S.data.goals[0];
+    await save('tasks', {
+      title: 'M1. OOP core, 50+ programs (3 Jan)',
+      due: D.add(D.today(), 10),
+      time: '23:00',
+      category: 'Study',
+      recur: 'daily',
+      goalId: g ? g.id : '',
+      remind: 15,
+      priority: 'High',
+      important: true,
+      status: 'Not Started',
+      subtasks: [1, 2, 3, 4, 5].map(i => ({ id: 's' + i, text: 'Step ' + i, done: false })),
+      tags: [],
+    }, { silent: true });
+    setUI('taskList', 'upcoming');
+    setUI('taskView', 'list');
+    refresh();
+  });
+  await p.goto(APP + '#tasks');
+  await sleep(200);
+  const checkTaskMetaAlign = () => p.evaluate(() => {
+    const row = [...document.querySelectorAll('.task-row')].find(r => r.textContent.includes('M1. OOP core'));
+    if (!row) return { ok: false, reason: 'task row not found' };
+    const spans = [...row.querySelectorAll('.meta > span')];
+    const bad = [];
+    for (const s of spans) {
+      const cs = getComputedStyle(s);
+      if (!['flex', 'inline-flex'].includes(cs.display)) bad.push('not-flex:' + cs.display);
+      const icEl = s.querySelector('svg.ic');
+      if (icEl) {
+        const sr = s.getBoundingClientRect(), ir = icEl.getBoundingClientRect();
+        if (ir.height > 14.5) bad.push('ic-too-tall:' + ir.height);
+        if (ir.top < sr.top - 1 || ir.top > sr.top + 5) bad.push('misaligned:' + s.textContent.trim());
+      }
+    }
+    return { ok: bad.length === 0 && spans.length >= 4, spanCount: spans.length, bad };
+  });
+  const mobTaskMeta = await checkTaskMetaAlign();
+  await p.screenshot({ path: path.join(OUT, 'mobile-tasks-card.png') });
+  await p.setViewportSize({ width: 1280, height: 800 });
+  await sleep(200);
+  const deskTaskMeta = await checkTaskMetaAlign();
+  await p.screenshot({ path: path.join(OUT, 'desktop-tasks-card.png') });
+  check(mobTaskMeta.ok && deskTaskMeta.ok, 'Tasks metadata icons align cleanly with text on both mobile & desktop', JSON.stringify({ mobTaskMeta, deskTaskMeta }));
+
+  // 8. Regression check: Sidebar badge counts stay hidden when 0 and match desktop/mobile identically (even with collapsed state)
+  await p.evaluate(async () => {
+    // Ensure today's calendar events = 0 & no over-budget alerts so finance=0, calendar=0
+    const td = D.today();
+    for (const ev of S.data.events.filter(e => e.date === td)) await removeItem('events', ev.id, { silent: true });
+    for (const b of S.data.budgets) await removeItem('budgets', b.id, { silent: true });
+    refresh();
+  });
+  await p.setViewportSize({ width: 1280, height: 800 });
+  await sleep(150);
+  const readBadges = () => p.evaluate(() => {
+    const out = {};
+    for (const b of document.querySelectorAll('.nav [data-badge]')) {
+      const cs = getComputedStyle(b);
+      out[b.dataset.badge] = {
+        hidden: b.hidden,
+        vis: cs.display !== 'none',
+        text: b.textContent,
+        alert: b.classList.contains('alert'),
+      };
+    }
+    return out;
+  });
+  const deskBadges = await readBadges();
+  await p.setViewportSize({ width: 360, height: 800 });
+  await p.evaluate(() => document.getElementById('app').classList.add('collapsed'));
+  await p.click('#menu');
+  await sleep(250);
+  const mobBadges = await readBadges();
+  await p.screenshot({ path: path.join(OUT, 'mobile-sidebar-badges.png') });
+  await p.evaluate(() => { document.getElementById('app').classList.remove('nav-open', 'collapsed'); });
+  const badgesMatch = JSON.stringify(deskBadges) === JSON.stringify(mobBadges)
+    && !deskBadges.finance.vis && !mobBadges.finance.vis && !mobBadges.finance.alert
+    && !deskBadges.calendar.vis && !mobBadges.calendar.vis
+    && mobBadges.finance.text === '' && mobBadges.calendar.text === '';
+  check(badgesMatch, 'Sidebar badges hide zero counts identically across desktop & mobile (even when collapsed)', JSON.stringify({ deskBadges, mobBadges }));
+
   check(errs.length === 0, 'No page errors during mobile sweep', errs.join(' | '));
 
   await browser.close();

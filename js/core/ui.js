@@ -360,7 +360,7 @@ export const progressBar = (p, cls = '') => `<div class="bar ${esc(cls)}"><i sty
 export function ring(p, color = 'var(--accent)', size = 64, label) {
   const cCol = safeColor(color, 'var(--accent)');
   const r = (size - 8) / 2, c = 2 * Math.PI * r;
-  return `<div class="ring" style="width:${size}px;height:${size}px"><svg width="${size}" height="${size}"><circle cx="${size / 2}" cy="${size / 2}" r="${r}" stroke="var(--surface-3)" stroke-width="7" fill="none"/><circle cx="${size / 2}" cy="${size / 2}" r="${r}" stroke="${cCol}" stroke-width="7" fill="none" stroke-linecap="round" stroke-dasharray="${c}" stroke-dashoffset="${c * (1 - clamp(p, 0, 100) / 100)}" style="transition:stroke-dashoffset .6s ease"/></svg><b>${label ?? p + '%'}</b></div>`;
+  return `<div class="ring" style="width:${size}px;height:${size}px"><svg viewBox="0 0 ${size} ${size}" width="${size}" height="${size}"><circle cx="${size / 2}" cy="${size / 2}" r="${r}" stroke="var(--surface-3)" stroke-width="7" fill="none"/><circle cx="${size / 2}" cy="${size / 2}" r="${r}" stroke="${cCol}" stroke-width="7" fill="none" stroke-linecap="round" stroke-dasharray="${c}" stroke-dashoffset="${c * (1 - clamp(p, 0, 100) / 100)}" style="transition:stroke-dashoffset .6s ease"/></svg><b>${label ?? p + '%'}</b></div>`;
 }
 
 export const UI = lsGet('ui', {});

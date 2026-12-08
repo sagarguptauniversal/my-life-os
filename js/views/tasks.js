@@ -23,7 +23,7 @@ function taskRowHTML(t) {
     ${subs.length ? `<button class="btn ghost sm" data-subs="${esc(t.id)}" title="Subtasks">${ic('checklist')} ${sd}/${subs.length}</button>` : ''}
     <button class="btn ghost icon sm" data-star="${esc(t.id)}" aria-label="Toggle important" style="color:${t.important ? 'var(--warn)' : 'var(--faint)'}">${ic('star')}</button>
     <span class="hide-sm">${prioPill(t.priority)}</span></div>
-    ${subs.length ? `<div data-subs-for="${esc(t.id)}" hidden style="padding:4px 12px 10px 64px;border-bottom:1px solid var(--border)">${subs.map(s => `<label class="row nowrap" style="gap:9px;padding:3px 0;font-size:13px"><input type="checkbox" data-sub="${esc(t.id)}:${esc(s.id)}" ${s.done ? 'checked' : ''} style="accent-color:var(--accent);width:15px;height:15px"><span style="${s.done ? 'text-decoration:line-through;color:var(--muted)' : ''}">${esc(s.text)}</span></label>`).join('')}</div>` : ''}`;
+    ${subs.length ? `<div class="task-subs" data-subs-for="${esc(t.id)}" hidden>${subs.map(s => `<label class="row nowrap" style="gap:9px;padding:3px 0;font-size:13px"><input type="checkbox" data-sub="${esc(t.id)}:${esc(s.id)}" ${s.done ? 'checked' : ''} style="accent-color:var(--accent);width:15px;height:15px"><span style="${s.done ? 'text-decoration:line-through;color:var(--muted)' : ''}">${esc(s.text)}</span></label>`).join('')}</div>` : ''}`;
 }
 
 function wireTaskRows(el) {

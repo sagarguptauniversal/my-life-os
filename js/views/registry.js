@@ -25,14 +25,15 @@ export function updateBadges() {
     const b = $(`[data-badge="${r}"]`);
     if (!b) return;
     b.hidden = !n;
-    b.textContent = n;
-    b.classList.toggle('alert', !!alert);
+    b.textContent = n ? String(n) : '';
+    b.classList.toggle('alert', !!(n && alert));
   };
   const od = T.overdue().length;
   set('tasks', od || T.today().length, od > 0);
   const hs = H.active();
   set('habits', hs.filter(h => !H.doneOn(h, D.today())).length);
-  set('finance', F.budgetStatus(D.ym(D.today())).filter(b => b.pct >= 100).length, true);
+  const overBudget = F.budgetStatus(D.ym(D.today())).filter(b => b.pct >= 100).length;
+  set('finance', overBudget, overBudget > 0);
   set('calendar', E.on(D.today()).length);
 }
 

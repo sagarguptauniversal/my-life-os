@@ -4,7 +4,7 @@ const path = require('path');
 const { server } = require('./gateway');
 
 const PORT = Number(process.env.PORT || 8765);
-const TESTS = ['modular-test.js', 'brand-test.js', 'opening-test.js', 'vault-test.js', 'pwa-test.js'];
+const TESTS = ['modular-test.js', 'brand-test.js', 'opening-test.js', 'vault-test.js', 'pwa-test.js', 'mobile-test.js'];
 
 function runTest(file) {
   return new Promise(resolve => {

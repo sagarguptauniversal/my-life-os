@@ -159,12 +159,12 @@ export function renderBell() {
 function wireShell() {
   const app = $('#app');
   $('#collapse').onclick = async () => { S.settings.sidebarCollapsed = !S.settings.sidebarCollapsed; applyShell(); await saveSettings(); setTimeout(() => S.charts.forEach(c => c.resize()), 260); };
-  $('#quick-lock').onclick = () => AppLock.lock('Locked manually');
-  $('#menu').onclick = () => app.classList.add('nav-open');
+  $('#quick-lock').onclick = () => { app.classList.remove('nav-open'); AppLock.lock('Locked manually'); };
+  $('#menu').onclick = () => { $('#notif').hidden = true; $('#gresults').hidden = true; app.classList.add('nav-open'); };
   $('#scrim').onclick = () => app.classList.remove('nav-open');
   $$('.sidebar a').forEach(a => a.addEventListener('click', () => app.classList.remove('nav-open')));
   $('#theme-btn').onclick = async () => { S.settings.theme = effectiveDark() ? 'light' : 'dark'; applyTheme(); await saveSettings(); render(true); };
-  $('#bell').onclick = e => { e.stopPropagation(); const p = $('#notif'); p.hidden = !p.hidden; renderBell(); };
+  $('#bell').onclick = e => { e.stopPropagation(); $('#gresults').hidden = true; const p = $('#notif'); p.hidden = !p.hidden; renderBell(); };
   const fab = $('#fab');
   $('#fab-btn').onclick = e => { e.stopPropagation(); fab.classList.toggle('open'); };
   $$('[data-quick]').forEach(b => b.onclick = () => { fab.classList.remove('open'); QUICK.find(q => q.id === b.dataset.quick).fn(); });
@@ -206,7 +206,11 @@ function wireShell() {
   window.addEventListener('hashchange', () => render());
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (S.settings.theme === 'system') { applyTheme(); render(true); } });
   let rt;
-  window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (S.route === 'records') render(true); }, 250); });
+  window.addEventListener('resize', () => {
+    if (window.innerWidth > 900) app.classList.remove('nav-open');
+    clearTimeout(rt);
+    rt = setTimeout(() => { S.charts.forEach(c => c.resize()); }, 200);
+  });
 }
 
 /* ---------- Register decoupled cross-module hooks ---------- */

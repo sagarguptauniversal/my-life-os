@@ -63,7 +63,7 @@ const DASH_W = {
         <div class="card kpi accent"><div class="lbl">${ic('wallet')} Current balance</div><div class="val">${money(F.balance())}</div><div class="sub">Net ${money(m.net, { sign: true })} this month</div></div>
         <div class="card kpi clickable" data-go="tasks"><div class="lbl">${ic('tasks')} Pending tasks</div><div class="val">${pending}</div><div class="sub">${T.overdue().length ? `<span class="bad">${T.overdue().length} overdue</span>` : `${T.today().length} due today`}</div></div>
         <div class="card kpi clickable" data-go="tasks" data-list="completed"><div class="lbl">${ic('check')} Completed</div><div class="val">${doneMonth}</div><div class="sub">tasks this month</div></div>
-        <div class="card kpi clickable" data-go="habits"><div class="row nowrap" style="justify-content:space-between"><div><div class="lbl">${ic('flame')} Habits today</div><div class="val">${hp == null ? '—' : hp + '%'}</div><div class="sub">${hp == null ? 'No habits yet' : `${H.active().filter(h => H.doneOn(h, D.today())).length} of ${H.active().length} done`}</div></div>${hp == null ? '' : ring(hp, 'var(--warn)', 52, '')}</div></div>
+        <div class="card kpi clickable" data-go="habits"><div class="row nowrap" style="justify-content:space-between;gap:8px"><div style="min-width:0;flex:1"><div class="lbl">${ic('flame')} Habits today</div><div class="val">${hp == null ? '—' : hp + '%'}</div><div class="sub">${hp == null ? 'No habits yet' : `${H.active().filter(h => H.doneOn(h, D.today())).length} of ${H.active().length} done`}</div></div>${hp == null ? '' : ring(hp, 'var(--warn)', 52, '')}</div></div>
       </div>`;
     },
     after(el) {

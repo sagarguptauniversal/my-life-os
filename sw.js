@@ -11,7 +11,7 @@
    deletes records.
    Bump VERSION after changing app files, icons, or the manifest.
    ============================================================ */
-const VERSION = 'v3';
+const VERSION = 'v4';
 const SHELL = `lifeos-shell-${VERSION}`;
 const LIBS = 'lifeos-libs-v1';
 const SHELL_FILES = [

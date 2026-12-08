@@ -7,7 +7,8 @@ Run static/browser tests from `tests/`:
 - `tests/brand-test.js` — icon/logo resolution, light & dark modes, desktop (1280px) & phone (390px) layout checks.
 - `tests/opening-test.js` — opening balance & savings pot overflow warnings, mobile layout.
 - `tests/vault-test.js` — AES-256-GCM encryption at rest, AAD tamper rejection, auto-lock, password change, mobile layout.
-- `tests/pwa-test.js` — manifest validity, installability, service worker registration, offline precache of all CSS/JS/vendor modules, SW update flow (`v3` → `v4` bump test).
+- `tests/pwa-test.js` — manifest validity, installability, service worker registration, offline precache of all CSS/JS/vendor modules, SW update flow (`v4` → `v5` bump test).
+- `tests/mobile-test.js` — responsive layout & UX checks across `320px`, `360px`, `390px`, `414px`, `768px`, and `900px` viewports plus desktop-mobile resize transitions (all routes/sub-tabs, topbar, search dropdown, notification panel, mobile Notes folder/Unfiled/edit/back flows, Records & Vault, modals, toast vs FAB, and App Lock).
 - `tests/e2e.js`, `tests/vault-sync-test.js`, `tests/rls-test.js` — full two-browser Supabase sync, Vault sync, and Postgres RLS checks (require local Supabase gateway + PostgREST + GoTrue stack).
 
 ## Manual Post-Deploy Checklist

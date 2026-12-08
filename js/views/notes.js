@@ -50,7 +50,7 @@ function drawEditor(n) {
     <button class="btn ghost icon sm" data-pin aria-label="${n.pinned ? 'Unpin' : 'Pin'}" title="${n.pinned ? 'Unpin' : 'Pin'}" style="color:${n.pinned ? 'var(--accent)' : ''}">${ic('pin')}</button>
     <button class="btn ghost icon sm danger" data-ndel aria-label="Delete note">${ic('trash')}</button></div>
     <input class="n-title" id="n-title" placeholder="Untitled" value="${esc(n.title)}">
-    <div class="n-meta"><select class="input sm" id="n-folder"><option value="">No folder</option>${folders.map(f => `<option value="${esc(f)}" ${n.folder === f ? 'selected' : ''}>${esc(f)}</option>`).join('')}</select><div class="row nowrap" style="gap:6px;flex:1;min-width:180px">${ic('tag')}<input class="input sm" id="n-tags" placeholder="Tags, comma separated" value="${esc((n.tags || []).join(', '))}"></div></div>
+    <div class="n-meta"><select class="input sm" id="n-folder"><option value="">No folder</option>${folders.map(f => `<option value="${esc(f)}" ${n.folder === f ? 'selected' : ''}>${esc(f)}</option>`).join('')}</select><div class="row nowrap" style="gap:6px;flex:1 1 160px;min-width:0">${ic('tag')}<input class="input sm" id="n-tags" placeholder="Tags, comma separated" value="${esc((n.tags || []).join(', '))}"></div></div>
     ${preview ? `<div class="md">${md(n.body) || '<p class="muted">Nothing to preview yet.</p>'}</div>` : `<textarea class="n-body" id="n-body" placeholder="Start writing… Markdown works: # heading, **bold**, - list, - [ ] checkbox">${esc(n.body)}</textarea>`}`;
 
   const st = $('#n-saved');
@@ -115,19 +115,19 @@ VIEWS.notes = {
           ${notes.some(n => !n.folder) ? `<button class="f ${folder === '__none' ? 'on' : ''}" data-folder="__none">${ic('file')}Unfiled<span class="num">${notes.filter(n => !n.folder).length}</span></button>` : ''}
           <button class="btn ghost sm" data-newfolder style="justify-content:flex-start;margin-top:6px">${ic('plus')} New folder</button>
         </div>
-        <div class="n-list"><div class="n-list-h"><div class="search-inp" style="max-width:none">${ic('search')}<input class="input sm" id="n-q" placeholder="Search notes…" value="${esc(ui('noteQ', ''))}"></div><select class="input sm only-mobile" id="n-fsel" style="width:auto"><option value="all">All</option><option value="pinned" ${folder === 'pinned' ? 'selected' : ''}>Pinned</option>${folders.map(f => `<option value="${esc(f)}" ${folder === f ? 'selected' : ''}>${esc(f)}</option>`).join('')}</select></div><div class="n-items" id="n-items"></div></div>
+        <div class="n-list"><div class="n-list-h"><div class="search-inp" style="max-width:none">${ic('search')}<input class="input sm" id="n-q" placeholder="Search notes…" value="${esc(ui('noteQ', ''))}"></div><select class="input sm only-mobile" id="n-fsel" style="width:auto;max-width:40%"><option value="all">All</option><option value="pinned" ${folder === 'pinned' ? 'selected' : ''}>Pinned</option>${folders.map(f => `<option value="${esc(f)}" ${folder === f ? 'selected' : ''}>${esc(f)}</option>`).join('')}${notes.some(n => !n.folder) ? `<option value="__none" ${folder === '__none' ? 'selected' : ''}>Unfiled</option>` : ''}</select><button class="btn ghost icon sm only-mobile" data-newfolder aria-label="New folder" title="New folder">${ic('folder')}</button></div><div class="n-items" id="n-items"></div></div>
         <div class="n-editor" id="n-editor"></div>
       </div>`;
     el.querySelector('[data-newnote]').onclick = newNote;
     el.querySelectorAll('[data-folder]').forEach(b => b.onclick = () => { setUI('noteFolder', b.dataset.folder); refresh(); });
     const fs = $('#n-fsel', el);
     fs.onchange = () => { setUI('noteFolder', fs.value); refresh(); };
-    el.querySelector('[data-newfolder]').onclick = () => formModal({
+    el.querySelectorAll('[data-newfolder]').forEach(b => b.onclick = () => formModal({
       title: 'New folder',
       fields: [{ name: 'name', label: 'Folder name', required: true, validate: v => S.settings.noteFolders.includes(v) ? 'A folder with that name exists.' : '' }],
       submitText: 'Create',
       onSubmit: async v => { S.settings.noteFolders.push(v.name); await saveSettings(); setUI('noteFolder', v.name); refresh(); },
-    });
+    }));
     $('#n-q', el).oninput = debounce(e => { setUI('noteQ', e.target.value); drawNoteList(); }, 120);
     drawNoteList();
     drawEditor(sel);

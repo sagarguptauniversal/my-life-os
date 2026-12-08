@@ -37,7 +37,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     for (const k of await caches.keys()) out[k] = (await (await caches.open(k)).keys()).map(r => r.url.replace(location.origin, ''));
     return out;
   });
-  const shell = caches['lifeos-shell-v3'] || [];
+  const shell = caches['lifeos-shell-v4'] || [];
   check(
     shell.includes('/') &&
     shell.includes('/css/styles.css') &&
@@ -45,7 +45,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     shell.includes('/vendor/chart.umd.js') &&
     shell.includes('/vendor/xlsx.full.min.js') &&
     shell.includes('/icons/icon-512.png'),
-    'App shell, CSS, JS modules, self-hosted vendor libs, and icons precached in lifeos-shell-v3',
+    'App shell, CSS, JS modules, self-hosted vendor libs, and icons precached in lifeos-shell-v4',
     JSON.stringify(Object.keys(caches))
   );
 
@@ -89,7 +89,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
   // Update flow
   const swPath = path.join(ROOT, 'sw.js'), orig = fs.readFileSync(swPath, 'utf8');
-  fs.writeFileSync(swPath, orig.replace("const VERSION = 'v3';", "const VERSION = 'v4';"));
+  fs.writeFileSync(swPath, orig.replace("const VERSION = 'v4';", "const VERSION = 'v5';"));
   try {
     await p.goto(APP);
     await p.waitForSelector('#content .hero');
@@ -98,7 +98,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     check(await p.isVisible('.toast .act:has-text("Reload")'), 'New version → "A new version is ready" toast with a Reload button (no forced reload)');
     await sleep(2500);
     const keys = await p.evaluate(() => caches.keys());
-    check(keys.includes('lifeos-shell-v4') && !keys.includes('lifeos-shell-v3'), 'Old app cache removed when the new version activates', keys.join(','));
+    check(keys.includes('lifeos-shell-v5') && !keys.includes('lifeos-shell-v4'), 'Old app cache removed when the new version activates', keys.join(','));
   } finally {
     fs.writeFileSync(swPath, orig);
   }

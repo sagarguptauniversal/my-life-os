@@ -1,6 +1,6 @@
 /* Alerts, reminders, and 30-day backup reminder logic. */
 import { S, STORES } from '../state.js';
-import { D, money } from '../core/utils.js';
+import { D, money, nowMs } from '../core/utils.js';
 import { toast, setUI } from '../core/ui.js';
 import { saveSettings } from '../db.js';
 import { F } from './finance.js';
@@ -16,7 +16,7 @@ export const BACKUP_REMINDER_DAYS = 30;
 export function backupReminderDue() {
   const hasRealData = STORES.some(s => s !== 'meta' && S.data[s].some(r => !r.demo && !(s === 'lists' && !(r.items || []).length)));
   if (!hasRealData) return false;
-  const now = Date.now();
+  const now = nowMs();
   const threshold = BACKUP_REMINDER_DAYS * 864e5;
   const dismissed = Number(S.settings.backupDismissedAt) || 0;
   if (dismissed && now - dismissed < 7 * 864e5) return false;
@@ -52,7 +52,7 @@ export function computeAlerts() {
   });
   if (backupReminderDue()) {
     const last = Number(S.settings.lastBackup) || 0;
-    const days = last ? Math.floor((Date.now() - last) / 864e5) : null;
+    const days = last ? Math.floor((nowMs() - last) / 864e5) : null;
     out.push({ lvl: 'warn', icon: 'download', text: days ? `Last backup was ${days} days ago` : 'No JSON backup exported yet', sub: 'Export a full backup from Settings', go: () => go('prefs') });
   }
   return out;
@@ -86,7 +86,7 @@ export function reminderCandidates() {
 }
 
 export async function checkReminders() {
-  const now = Date.now();
+  const now = nowMs();
   let changed = false;
   for (const r of reminderCandidates()) {
     if (S.settings.notified[r.key]) continue;

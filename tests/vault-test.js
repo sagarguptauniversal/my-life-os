@@ -99,15 +99,15 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await sleep(300);
   check(!(await p.isVisible('#vi-t')), 'An open vault form is closed when the vault locks');
 
-  await p.fill('#vt-pw', 'correct horse battery'); await p.click('#vt-unlock button[type=submit]'); await sleep(900);
+  await p.fill('#vt-pw', 'correct horse battery'); await p.click('#vt-unlock button[type=submit]'); await p.waitForSelector('[data-vset]', { timeout: 10000 });
   await p.click('[data-vset]'); await p.click('[data-chg]'); await p.waitForSelector('#cp-o');
-  await p.fill('#cp-o', 'nope nope nope'); await p.fill('#cp-a', 'new horse battery 9'); await p.fill('#cp-b', 'new horse battery 9'); await p.click('.modal [data-go]'); await sleep(1200);
+  await p.fill('#cp-o', 'nope nope nope'); await p.fill('#cp-a', 'new horse battery 9'); await p.fill('#cp-b', 'new horse battery 9'); await p.click('.modal [data-go]'); await p.waitForSelector('#cp-err:not([hidden])', { timeout: 10000 });
   check(/isn't right/.test(await p.textContent('#cp-err')), 'Change password needs the current password');
-  await p.fill('#cp-o', 'correct horse battery'); await p.click('.modal [data-go]'); await sleep(2500);
-  await p.evaluate(() => Vault.lock()); await sleep(300);
-  await p.fill('#vt-pw', 'correct horse battery'); await p.click('#vt-unlock button[type=submit]'); await sleep(900);
+  await p.fill('#cp-o', 'correct horse battery'); await p.click('.modal [data-go]'); await p.waitForSelector('.modal #cp-o', { state: 'detached', timeout: 15000 });
+  await p.evaluate(() => Vault.lock()); await p.waitForSelector('#vt-pw', { timeout: 5000 });
+  await p.fill('#vt-pw', 'correct horse battery'); await p.click('#vt-unlock button[type=submit]'); await sleep(1200);
   check(await p.isVisible('text=Vault is locked'), 'Old master password no longer works');
-  await p.fill('#vt-pw', 'new horse battery 9'); await p.click('#vt-unlock button[type=submit]'); await sleep(900);
+  await p.fill('#vt-pw', 'new horse battery 9'); await p.click('#vt-unlock button[type=submit]'); await p.waitForSelector('.list-row:has-text("GitHub")', { timeout: 10000 });
   check(await p.isVisible('.list-row:has-text("GitHub")'), 'New master password opens the re-encrypted items');
 
   await p.evaluate(async () => { await Vault.put(null, { title: 'Second', secret: 'x2' }); });
@@ -117,7 +117,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await p.reload();
   await p.waitForSelector('#content');
   await sleep(900);
-  check(await p.isVisible('text=Vault is locked'), 'After reload the vault is locked again');
+  await p.click('.rec-nav button:has-text("Vault")');
+  await sleep(250);
+  check(await p.evaluate(() => Vault.key === null) && await p.isVisible('text=Vault is locked'), 'After reload the vault is locked again');
 
   await p.click('.rec-nav button:has-text("Contacts")');
   await sleep(300);

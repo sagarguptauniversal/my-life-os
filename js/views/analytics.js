@@ -25,7 +25,7 @@ VIEWS.analytics = {
     const a = months[0] + '-01', b = to + '-' + pad(D.daysInMonth(to));
     const txs = F.inRange(a, b), tot = F.totals(txs), cats = F.byCategory(txs);
     const done = S.data.tasks.filter(t => { const c = T.completedOn(t); return c && c >= a && c <= b; });
-    const created = S.data.tasks.filter(t => { const c = D.key(new Date(t.createdAt)); return c >= a && c <= b; });
+    const created = S.data.tasks.filter(t => { const c = D.dayOfEpoch(t.createdAt); return c >= a && c <= b; });
     const hs = H.active();
     const monthHab = m => {
       const end = m === nowYm ? D.today() : m + '-' + pad(D.daysInMonth(m));
@@ -41,7 +41,7 @@ VIEWS.analytics = {
         <div class="card kpi"><div class="lbl">Savings rate</div><div class="val">${tot.inc ? tot.rate + '%' : '—'}</div><div class="sub">Net ${money(tot.net, { sign: true })}</div></div>
         <div class="card kpi"><div class="lbl">Tasks completed</div><div class="val">${done.length}</div><div class="sub">${created.length ? pct(done.filter(t => created.includes(t)).length, created.length) + '% of new tasks done' : 'No tasks created'}</div></div>
         <div class="card kpi"><div class="lbl">Habit consistency</div><div class="val">${(() => { const v = months.map(monthHab).filter(x => x != null); return v.length ? Math.round(sum(v) / v.length) + '%' : '—'; })()}</div><div class="sub">Average daily completion</div></div>
-        <div class="card kpi"><div class="lbl">Goals</div><div class="val">${S.data.goals.filter(g => G.done(g) && g.completedAt && D.key(new Date(g.completedAt)) >= a).length}</div><div class="sub">achieved in range · ${S.data.goals.filter(g => !G.done(g)).length} active</div></div>
+        <div class="card kpi"><div class="lbl">Goals</div><div class="val">${S.data.goals.filter(g => G.done(g) && g.completedAt && D.dayOfEpoch(g.completedAt) >= a).length}</div><div class="sub">achieved in range · ${S.data.goals.filter(g => !G.done(g)).length} active</div></div>
       </div>
       <div class="dash">
         <div class="card w-8"><div class="card-h"><h3>Income &amp; expense trend</h3></div><div class="card-b"><div class="chart-box"><canvas id="an-ie"></canvas></div></div></div>
@@ -66,7 +66,7 @@ VIEWS.analytics = {
     let acc = before;
     const cum = mt.map(x => (acc += x.net));
     mkChart($('#an-sav', el), { type: 'line', data: { labels: L, datasets: [{ label: 'Balance', data: cum, borderColor: cssv('--accent-2'), backgroundColor: cssv('--info-soft'), fill: true, tension: .3, pointRadius: 3 }] }, options: { plugins: { tooltip: { callbacks: { label: c => ' ' + money(c.raw) } } }, scales: { y: { beginAtZero: false, ticks: moneyTick } } } });
-    const cr = months.map(m => S.data.tasks.filter(t => D.ym(D.key(new Date(t.createdAt))) === m).length);
+    const cr = months.map(m => S.data.tasks.filter(t => D.ym(D.dayOfEpoch(t.createdAt)) === m).length);
     const cd = months.map(m => S.data.tasks.filter(t => D.ym(T.completedOn(t) || '') === m).length);
     mkChart($('#an-task', el), { type: 'bar', data: { labels: L, datasets: [{ label: 'Created', data: cr, backgroundColor: cssv('--border-strong'), borderRadius: 5, maxBarThickness: 22 }, { label: 'Completed', data: cd, backgroundColor: cssv('--accent'), borderRadius: 5, maxBarThickness: 22 }] }, options: { plugins: { legend: { display: true, position: 'bottom' } }, scales: { y: { ticks: { precision: 0 } } } } });
     const wd = D.dowOrder();

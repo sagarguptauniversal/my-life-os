@@ -1,6 +1,6 @@
 /* Settings view: Profile, Appearance, App Lock, Regional, Backup/Restore, Cloud Sync, PWA. */
 import { S, STORES, DEFAULT_SETTINGS } from '../state.js';
-import { $, esc, D, sum, clone, lsSet, fmtCache, CURRENCIES, money } from '../core/utils.js';
+import { $, esc, D, sum, clone, lsSet, fmtCache, CURRENCIES, money, nowMs, listTimezones, getClockOffset } from '../core/utils.js';
 import { ic } from '../core/icons.js';
 import { toast, openModal, confirmBox, exportModal } from '../core/ui.js';
 import { DB, saveSettings, byId, nextTs, setSnapshot, clearSnapshots } from '../db.js';
@@ -91,7 +91,7 @@ export function exportBackup() {
           filename = `my-life-os-backup-${D.today()}.json`;
           title = 'Full backup';
         }
-        S.settings.lastBackup = Date.now();
+        S.settings.lastBackup = nowMs();
         S.settings.backupDismissedAt = 0;
         await saveSettings();
         m.close();
@@ -304,7 +304,10 @@ VIEWS.prefs = {
     const catBlock = (key, label) => `<div class="field"><label>${label}</label><div class="cat-chips">${s[key].map((c, i) => `<span class="cat-chip">${esc(c)}<button data-rmcat="${key}:${i}" aria-label="Remove ${esc(c)}">${ic('x')}</button></span>`).join('')}</div><form class="row nowrap" data-addcat="${key}" style="margin-top:6px;max-width:360px"><input class="input sm" placeholder="Add ${label.toLowerCase().replace(/s$/, '')}"><button class="btn sm">Add</button></form></div>`;
     const notif = !('Notification' in window) ? 'unsupported' : Notification.permission;
     const alOn = AppLock.enabled();
-    const daysSinceBk = s.lastBackup ? Math.floor((Date.now() - s.lastBackup) / 864e5) : null;
+    const daysSinceBk = s.lastBackup ? Math.floor((nowMs() - s.lastBackup) / 864e5) : null;
+    const tzs = listTimezones();
+    const curTz = s.timezone || 'auto';
+    const offSec = Math.round(getClockOffset() / 1000);
 
     el.innerHTML = `<div class="page-head"><div><h2>Settings</h2><p>Personalise My Life OS and manage your data.</p></div></div>
       <div class="card set-card">
@@ -315,7 +318,7 @@ VIEWS.prefs = {
           ${alOn ? `<div class="field" style="max-width:260px"><label for="al-timeout">Auto-lock timeout</label><select class="input sm" id="al-timeout">${[[0, 'Only on reload / manual lock'], [1, '1 minute'], [5, '5 minutes'], [15, '15 minutes']].map(([v, l]) => `<option value="${v}" ${AppLock.timeout() === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>` : ''}
           <p class="muted" style="font-size:12.5px">App Lock prevents casual access to the app UI when your browser is left open. Non-Vault IndexedDB data stays unencrypted on disk; keep passwords and private secrets in the <b>Vault</b>.</p>
         </div></div>
-        <div class="set-sec"><div><h3>Regional</h3><p>Currency, dates and calendar.</p></div><div class="frow" style="max-width:600px"><div class="field"><label for="s-cur">Currency</label><select class="input" id="s-cur">${Object.entries(CURRENCIES).map(([c, [sym]]) => `<option value="${c}" ${c === s.currency ? 'selected' : ''}>${c} (${sym})</option>`).join('')}</select></div><div class="field"><label for="s-df">Date format</label><select class="input" id="s-df">${['DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD', 'D MMM YYYY'].map(f => `<option ${f === s.dateFormat ? 'selected' : ''}>${f}</option>`).join('')}</select></div><div class="field"><label for="s-ws">First day of week</label><select class="input" id="s-ws">${[[1, 'Monday'], [0, 'Sunday'], [6, 'Saturday']].map(([v, l]) => `<option value="${v}" ${+s.weekStart === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div></div>
+        <div class="set-sec"><div><h3>Regional</h3><p>Currency, dates, calendar and time zone.</p></div><div class="stack" style="gap:10px;max-width:600px"><div class="frow"><div class="field"><label for="s-cur">Currency</label><select class="input" id="s-cur">${Object.entries(CURRENCIES).map(([c, [sym]]) => `<option value="${c}" ${c === s.currency ? 'selected' : ''}>${c} (${sym})</option>`).join('')}</select></div><div class="field"><label for="s-df">Date format</label><select class="input" id="s-df">${['DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD', 'D MMM YYYY'].map(f => `<option ${f === s.dateFormat ? 'selected' : ''}>${f}</option>`).join('')}</select></div><div class="field"><label for="s-ws">First day of week</label><select class="input" id="s-ws">${[[1, 'Monday'], [0, 'Sunday'], [6, 'Saturday']].map(([v, l]) => `<option value="${v}" ${+s.weekStart === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div><div class="field" style="max-width:340px"><label for="s-tz">Time zone (synced across devices)</label><select class="input" id="s-tz"><option value="auto" ${curTz === 'auto' ? 'selected' : ''}>Auto (device time zone)</option>${tzs.map(z => `<option value="${esc(z)}" ${curTz === z ? 'selected' : ''}>${esc(z)}</option>`).join('')}</select><div class="hint">${offSec ? `Server clock offset calibrated (${offSec > 0 ? '+' : ''}${offSec}s vs device clock).` : 'Record sync timestamps always use UTC; pick a fixed time zone here if your devices use different system time zones.'}</div></div></div></div>
         <div class="set-sec"><div><h3>Opening balance</h3><p>The money you had when you started using My Life OS.</p></div><div class="row"><div style="flex:1;min-width:min(200px, 100%)">${F.opening() ? `<b>${money(F.opening())}</b> <span class="muted">as of ${esc(D.fmt(s.openingDate))}</span>` : '<span class="muted">Not set. Your balance counts only the transactions you add.</span>'}</div><button class="btn" data-opening>${F.opening() ? 'Edit' : 'Set opening balance'}</button></div></div>
         <div class="set-sec"><div><h3>Categories</h3><p>Removing a category keeps existing records unchanged.</p></div><div class="stack" style="gap:18px">${catBlock('expenseCats', 'Expense categories')}${catBlock('incomeCats', 'Income categories')}${catBlock('methods', 'Payment methods')}${catBlock('taskCats', 'Task categories')}${catBlock('noteFolders', 'Note folders')}</div></div>
         <div class="set-sec"><div><h3>Dashboard</h3><p>Choose and order widgets.</p></div><div><button class="btn" data-cust>${ic('sliders')} Customize dashboard</button></div></div>
@@ -339,6 +342,7 @@ VIEWS.prefs = {
     $('#s-cur', el).onchange = async e => { await set('currency', e.target.value); refresh(); toast('Currency updated'); };
     $('#s-df', el).onchange = async e => { await set('dateFormat', e.target.value); refresh(); };
     $('#s-ws', el).onchange = async e => { await set('weekStart', +e.target.value); refresh(); };
+    $('#s-tz', el).onchange = async e => { await set('timezone', e.target.value); refresh(); toast('Time zone updated'); };
     el.querySelectorAll('[data-rmcat]').forEach(b => b.onclick = async () => { const [k, i] = b.dataset.rmcat.split(':'); if (s[k].length <= 1) return toast('Keep at least one.', 'warn'); s[k].splice(+i, 1); await saveSettings(); refresh(); });
     el.querySelectorAll('[data-addcat]').forEach(f => f.onsubmit = async e => { e.preventDefault(); const v = f.querySelector('input').value.trim(); const k = f.dataset.addcat; if (!v) return; if (s[k].some(x => x.toLowerCase() === v.toLowerCase())) return toast('That already exists.', 'warn'); s[k].push(v); await saveSettings(); refresh(); });
     el.querySelector('[data-cust]').onclick = customizeDashboard;

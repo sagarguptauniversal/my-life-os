@@ -164,7 +164,7 @@ const FIN = {
   },
 
   reports(el) {
-    const years = [...new Set([String(new Date().getFullYear()), ...S.data.tx.map(t => t.date.slice(0, 4))])].sort().reverse();
+    const years = [...new Set([String(D.parts(D.now()).year), ...S.data.tx.map(t => t.date.slice(0, 4))])].sort().reverse();
     const y = ui('repYear', years[0]);
     const months = Array.from({ length: 12 }, (_, i) => `${y}-${String(i + 1).padStart(2, '0')}`);
     const rows = months.map(m => ({ m, ...F.totals(F.inMonth(m)) }));

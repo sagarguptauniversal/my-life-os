@@ -32,6 +32,7 @@ export const DEFAULT_SETTINGS = {
   openingDate: '',
   dateFormat: 'DD/MM/YYYY',
   weekStart: 1,
+  timezone: 'auto',
   sidebarCollapsed: false,
   expenseCats: ['Food', 'Shopping', 'Rent', 'Travel', 'Bills', 'Entertainment', 'Health', 'Education', 'Other'],
   incomeCats: ['Salary', 'Freelancing', 'Business', 'Pocket money', 'Gift', 'Other'],

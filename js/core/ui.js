@@ -1,6 +1,6 @@
 /* Reusable UI primitives: toasts, accessible modals, form builder, charts, markdown, exports. */
 import { S } from '../state.js';
-import { $, $$, esc, safeColor, uid, clamp, lsGet, lsSet, money, curSym } from './utils.js';
+import { $, $$, esc, safeColor, uid, clamp, D, lsDel, money, curSym } from './utils.js';
 import { ic } from './icons.js';
 
 export const PALETTE = ['#7c6cf6', '#4f8df7', '#22b07d', '#e5a23b', '#e5484d', '#e05fb0', '#14b8c4', '#8a94b3'];
@@ -363,15 +363,18 @@ export function ring(p, color = 'var(--accent)', size = 64, label) {
   return `<div class="ring" style="width:${size}px;height:${size}px"><svg viewBox="0 0 ${size} ${size}" width="${size}" height="${size}"><circle cx="${size / 2}" cy="${size / 2}" r="${r}" stroke="var(--surface-3)" stroke-width="7" fill="none"/><circle cx="${size / 2}" cy="${size / 2}" r="${r}" stroke="${cCol}" stroke-width="7" fill="none" stroke-linecap="round" stroke-dasharray="${c}" stroke-dashoffset="${c * (1 - clamp(p, 0, 100) / 100)}" style="transition:stroke-dashoffset .6s ease"/></svg><b>${label ?? p + '%'}</b></div>`;
 }
 
-export const UI = lsGet('ui', {});
-export const setUI = (k, v) => { UI[k] = v; lsSet('ui', UI); };
+/* Ephemeral in-memory UI state (resets on page reload so tabs and dates never go stale). */
+lsDel('ui');
+export const UI = {};
+export const setUI = (k, v) => { UI[k] = v; };
 export const ui = (k, d) => UI[k] ?? d;
+export const clearUI = (...keys) => { keys.forEach(k => delete UI[k]); };
 
 export const monthNav = (key, label) => `<div class="row nowrap" style="gap:4px"><button class="btn icon sm" data-mnav="-1" aria-label="Previous month">${ic('left')}</button><button class="btn sm" data-mnav="0" style="min-width:130px">${esc(label)}</button><button class="btn icon sm" data-mnav="1" aria-label="Next month">${ic('right')}</button></div>`;
 export function wireMonthNav(el, key, onRefresh) {
   el.querySelectorAll('[data-mnav]').forEach(b => b.onclick = () => {
     const n = +b.dataset.mnav;
-    const todayYm = new Date().toISOString().slice(0, 7);
+    const todayYm = D.ym(D.today());
     const cur = ui(key, todayYm);
     const [y, m] = cur.split('-').map(Number);
     const nextYm = n === 0 ? todayYm : (() => { const d = new Date(y, m - 1 + n, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; })();

@@ -1,6 +1,6 @@
 /* Password-protected (AES-256-GCM + PBKDF2-SHA-256) full JSON backup export & restore. */
 import { S, STORES } from './state.js';
-import { clone } from './core/utils.js';
+import { clone, nowMs } from './core/utils.js';
 import { Vault, VAULT_ITER } from './vault.js';
 
 const BACKUP_AAD = new TextEncoder().encode('my-life-os-backup|v1');
@@ -13,7 +13,7 @@ export function buildBackupPayload() {
   return {
     app: 'my-life-os',
     version: 1,
-    exportedAt: new Date().toISOString(),
+    exportedAt: new Date(nowMs()).toISOString(),
     settings,
     data,
   };

@@ -1,6 +1,6 @@
 /* Optional offline-first Supabase cloud sync engine, 3-way conflict merging, config export/import, and TOTP MFA. */
 import { S, STORES, DEFAULT_WIDGETS, DEFAULT_SETTINGS } from './state.js';
-import { $, esc, clone, groupBy, debounce, lsGet, lsSet } from './core/utils.js';
+import { $, esc, clone, groupBy, debounce, lsGet, lsSet, nowMs, setClockOffset } from './core/utils.js';
 import { ic, Brand } from './core/icons.js';
 import { toast, openModal, confirmBox, choiceBox } from './core/ui.js';
 import { DB, byId, nextTs, setSnapshot, clearSnapshots } from './db.js';
@@ -211,7 +211,7 @@ export const Sync = {
   settingsChanged() { const s = Sync.settingsSig(); if (s === Sync._sig) return false; Sync._sig = s; return true; },
 
   /* ---------- outbox ---------- */
-  nextSeq() { return (Sync.seq = Math.max(Sync.seq + 1, Date.now() * 1000)); },
+  nextSeq() { return (Sync.seq = Math.max(Sync.seq + 1, nowMs() * 1000)); },
   entry(store, id, op, rec, base) {
     const e = { key: store + '|' + id, store, id, op, seq: Sync.nextSeq() };
     if (op === 'del') {
@@ -292,7 +292,7 @@ export const Sync = {
       if (e.store === 'vault' && !c.vault) { skipped.push(e); continue; }
       if (e.op === 'del') {
         if (e.demo && !c.demo) { skipped.push(e); continue; }
-        rows.push({ user_id: uid, store: e.store, id: String(e.id), data: {}, updated_at: Math.round(e.ts || Date.now()), deleted: true });
+        rows.push({ user_id: uid, store: e.store, id: String(e.id), data: {}, updated_at: Math.round(e.ts || nowMs()), deleted: true });
       } else {
         const rec = Sync.localRecord(e.store, e.id);
         if (!rec || (rec.demo && !c.demo)) { skipped.push(e); continue; }
@@ -304,7 +304,14 @@ export const Sync = {
     for (let i = 0; i < rows.length; i += SYNC_BATCH) {
       const batch = rows.slice(i, i + SYNC_BATCH);
       const sentBatch = sent.slice(i, i + SYNC_BATCH);
-      const { data } = await Sync.q(Sync.client.from('records').upsert(batch, { onConflict: 'user_id,store,id' }).select('store,id'));
+      const t0 = Date.now();
+      const { data } = await Sync.q(Sync.client.from('records').upsert(batch, { onConflict: 'user_id,store,id' }).select('store,id,server_updated_at'));
+      const rtt = Date.now() - t0;
+      const sample = (data || []).find(r => r && r.server_updated_at);
+      if (sample) {
+        const srvMs = Date.parse(sample.server_updated_at);
+        if (Number.isFinite(srvMs)) setClockOffset(srvMs + Math.round(rtt / 2), rtt);
+      }
       const ok = new Set((data || []).map(r => r.store + '|' + r.id));
       const accepted = [];
       batch.forEach((r, idx) => {
@@ -565,7 +572,7 @@ export const Sync = {
     const dels = [];
     cloud.forEach((cr, k) => {
       if (!cr.deleted && !localKeys.has(k) && STORES.includes(cr.store) && !(cr.store === 'vault' && !Sync.cfg().vault)) {
-        dels.push({ key: k, store: cr.store, id: cr.id, op: 'del', ts: Math.max(Date.now(), Number(cr.updated_at) + 1), seq: Sync.nextSeq() });
+        dels.push({ key: k, store: cr.store, id: cr.id, op: 'del', ts: Math.max(nowMs(), Number(cr.updated_at) + 1), seq: Sync.nextSeq() });
       }
     });
     await Sync.enqueueAll();
@@ -604,7 +611,7 @@ export const Sync = {
         S.data.vault.forEach(r => { const cr = cm.get(r.id); if (cr && Number(cr.updated_at) >= (Number(r.updatedAt) || 0)) r.updatedAt = Number(cr.updated_at) + 1; });
         await DB.putMany('vault', S.data.vault);
         const mine = new Set(S.data.vault.map(r => r.id));
-        const dels = rows.filter(r => !r.deleted && !mine.has(r.id)).map(r => ({ key: 'vault|' + r.id, store: 'vault', id: r.id, op: 'del', ts: Math.max(Date.now(), Number(r.updated_at) + 1), seq: Sync.nextSeq() }));
+        const dels = rows.filter(r => !r.deleted && !mine.has(r.id)).map(r => ({ key: 'vault|' + r.id, store: 'vault', id: r.id, op: 'del', ts: Math.max(nowMs(), Number(r.updated_at) + 1), seq: Sync.nextSeq() }));
         if (dels.length) await DB.putMany('outbox', dels);
       }
     } else {
@@ -639,7 +646,7 @@ export const Sync = {
     if (!DB.db) { Sync.setState('error', 'browser storage is unavailable'); return; }
     if (Sync.busy) { Sync.again = true; return; }
     Sync.busy = true;
-    Sync.lastRun = Date.now();
+    Sync.lastRun = nowMs();
     clearTimeout(Sync.retryTimer);
     clearTimeout(Sync.debounceTimer);
     let changed = false;
@@ -659,7 +666,7 @@ export const Sync = {
       }
       Sync.failures = 0;
       Sync.lastToast = '';
-      Sync.lastAt = Date.now();
+      Sync.lastAt = nowMs();
       lsSet(Sync.uidKey('lastAt'), Sync.lastAt);
       Sync.setState('synced');
       if (manual) toast('Sync complete');
@@ -760,9 +767,23 @@ export const Sync = {
       return;
     }
     let client;
+    const timedFetch = async (input, init) => {
+      const t0 = Date.now();
+      const res = await fetch(input, init);
+      try {
+        const dh = res.headers && res.headers.get && res.headers.get('date');
+        if (dh) {
+          const rtt = Date.now() - t0;
+          const srvMs = Date.parse(dh);
+          if (Number.isFinite(srvMs)) setClockOffset(srvMs + Math.round(rtt / 2), rtt);
+        }
+      } catch { }
+      return res;
+    };
     try {
       client = window.supabase.createClient(c.url, c.key, {
         auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'pkce', storageKey: SYNC_AUTH_KEY },
+        global: { fetch: timedFetch },
       });
     } catch {
       Sync.setState('error', 'invalid project URL or key');
@@ -938,11 +959,11 @@ export const Sync = {
     if (!Sync.ready()) throw new Error('not signed in');
     if (!navigator.onLine) throw new TypeError('Failed to fetch');
     // Ensure updated_at exceeds any existing skewed timestamps so the server LWW trigger accepts every tombstone.
-    let maxLocal = Date.now();
+    let maxLocal = nowMs();
     STORES.forEach(s => { S.data[s].forEach(r => { if (r && Number(r.updatedAt) > maxLocal) maxLocal = Number(r.updatedAt); }); });
     const { data: maxRows } = await Sync.q(Sync.client.from('records').select('updated_at').eq('user_id', Sync.user.id).order('updated_at', { ascending: false }).limit(1));
     const maxCloud = maxRows && maxRows[0] ? Number(maxRows[0].updated_at) || 0 : 0;
-    const ts = Math.max(Date.now(), maxLocal + 1, maxCloud + 1);
+    const ts = Math.max(nowMs(), maxLocal + 1, maxCloud + 1);
     await Sync.q(Sync.client.from('records').update({ deleted: true, data: {}, updated_at: ts }).eq('user_id', Sync.user.id).eq('deleted', false));
   },
   async setDemo(on) {

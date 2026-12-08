@@ -43,7 +43,7 @@ function drawEditor(n) {
   }
   const preview = ui('notePreview', false);
   const folders = [...new Set([...S.settings.noteFolders, n.folder].filter(Boolean))];
-  box.innerHTML = `<div class="n-ed-h"><button class="btn ghost icon sm only-mobile" data-back aria-label="Back to list">${ic('left')}</button>
+  box.innerHTML = `<div class="n-ed-h"><button class="btn ghost sm" data-back aria-label="Back to notes list">${ic('left')} Back</button>
     <div class="md-tools" ${preview ? 'hidden' : ''}>${[['bold', '**', '**'], ['italic', '*', '*'], ['heading', '## ', ''], ['list', '- ', ''], ['checklist', '- [ ] ', ''], ['code', '`', '`']].map(([i, a, b]) => `<button class="btn ghost icon sm" data-md="${esc(a)}|${esc(b)}" title="${i}" aria-label="${i}">${ic(i)}</button>`).join('')}</div>
     <span class="spacer"></span><span class="faint" style="font-size:12px" id="n-saved">Saved</span>
     <div class="tabs"><button class="${!preview ? 'on' : ''}" data-pv="0">Write</button><button class="${preview ? 'on' : ''}" data-pv="1">${ic('eye')} Preview</button></div>
@@ -86,7 +86,7 @@ function drawEditor(n) {
     await removeItem('notes', n.id);
   });
   const back = box.querySelector('[data-back]');
-  if (back) back.onclick = () => { setUI('noteSel', ''); refresh(); };
+  if (back) back.onclick = () => { persist.cancel(); setUI('noteSel', ''); setUI('notePreview', false); refresh(); };
   box.querySelectorAll('[data-md]').forEach(b => b.onclick = () => {
     const ta = $('#n-body');
     const [a, z] = b.dataset.md.split('|');

@@ -23,7 +23,7 @@ export const splitPair = (str) => {
   return idx < 0 ? [s, ''] : [s.slice(0, idx), s.slice(idx + 1)];
 };
 
-export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+export const uid = () => nowMs().toString(36) + Math.random().toString(36).slice(2, 8);
 export const pad = n => String(n).padStart(2, '0');
 export const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
 export const sum = (arr, f = x => x) => arr.reduce((a, x) => a + (Number(f(x)) || 0), 0);
@@ -57,6 +57,57 @@ export const lsDel = (k) => {
 };
 export const clone = o => JSON.parse(JSON.stringify(o));
 
+/* ---------- Server-synchronized Clock & Timezone Helpers ---------- */
+let _clockOffsetMs = Number(lsGet('clockOffset', 0)) || 0;
+const _tzFmtCache = {};
+
+export function getClockOffset() { return _clockOffsetMs; }
+
+export function resetClockOffset() {
+  _clockOffsetMs = 0;
+  lsDel('clockOffset');
+}
+
+export function setClockOffset(serverMs, rttMs = 0) {
+  const s = Number(serverMs);
+  if (!Number.isFinite(s) || s < 1577836800000) return _clockOffsetMs;
+  if (rttMs > 5000) return _clockOffsetMs;
+  const raw = Math.round(s - Date.now());
+  const next = Math.abs(raw) >= 2000 ? raw : 0;
+  if (Math.abs(next - _clockOffsetMs) >= 1500 || (next === 0 && _clockOffsetMs !== 0)) {
+    _clockOffsetMs = next;
+    lsSet('clockOffset', next);
+  }
+  return _clockOffsetMs;
+}
+
+export function nowMs() {
+  return Date.now() + _clockOffsetMs;
+}
+
+export function listTimezones() {
+  const fallback = ['UTC', 'Asia/Kolkata', 'America/New_York', 'America/Chicago', 'America/Los_Angeles', 'Europe/London', 'Europe/Berlin', 'Asia/Dubai', 'Asia/Singapore', 'Asia/Tokyo', 'Australia/Sydney'];
+  try {
+    if (typeof Intl !== 'undefined' && typeof Intl.supportedValuesOf === 'function') {
+      const all = Intl.supportedValuesOf('timeZone');
+      if (all && all.length) return all;
+    }
+  } catch { }
+  return fallback;
+}
+
+function getTzFormatter(tz) {
+  if (!_tzFmtCache[tz]) {
+    _tzFmtCache[tz] = new Intl.DateTimeFormat('en-CA', {
+      timeZone: tz,
+      year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit',
+      hourCycle: 'h23',
+    });
+  }
+  return _tzFmtCache[tz];
+}
+
 /* ---------- Dates (local YYYY-MM-DD keys) ---------- */
 export const MONTHS = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -65,14 +116,51 @@ export const MONTHS = [
 export const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 export const D = {
-  key(d = new Date()) { return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; },
+  now() { return new Date(nowMs()); },
+  parts(d = D.now(), tz = S.settings && S.settings.timezone) {
+    const useTz = tz && tz !== 'auto' ? tz : '';
+    if (useTz) {
+      try {
+        const ps = getTzFormatter(useTz).formatToParts(d);
+        const map = {};
+        for (const p of ps) if (p.type !== 'literal') map[p.type] = Number(p.value);
+        return {
+          year: map.year,
+          month: map.month,
+          day: map.day,
+          hour: map.hour === 24 ? 0 : map.hour,
+          minute: map.minute,
+          second: map.second,
+        };
+      } catch { }
+    }
+    return {
+      year: d.getFullYear(),
+      month: d.getMonth() + 1,
+      day: d.getDate(),
+      hour: d.getHours(),
+      minute: d.getMinutes(),
+      second: d.getSeconds(),
+    };
+  },
+  dayOfEpoch(ms) {
+    const p = D.parts(new Date(ms));
+    return `${p.year}-${pad(p.month)}-${pad(p.day)}`;
+  },
+  key(d) {
+    if (d === undefined) return D.today();
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  },
   parse(k) {
     const [y, m, d] = String(k || '').split('-').map(Number);
     if (!y || !m || !d) return new Date(NaN);
     return new Date(y, m - 1, d);
   },
   valid(k) { return /^\d{4}-\d{2}-\d{2}$/.test(String(k || '')) && !Number.isNaN(D.parse(k).getTime()); },
-  today() { return D.key(); },
+  today() {
+    const p = D.parts(D.now());
+    return `${p.year}-${pad(p.month)}-${pad(p.day)}`;
+  },
   add(k, n) { const d = D.parse(k); if (Number.isNaN(d.getTime())) return k; d.setDate(d.getDate() + n); return D.key(d); },
   addMonths(k, n) {
     const d = D.parse(k);
@@ -129,7 +217,7 @@ export const D = {
     if (n === -1) return 'Yesterday';
     if (n > 1 && n < 7) return DOW[D.parse(k).getDay()];
     if (n < 0 && n > -30) return `${-n} days ago`;
-    return D.short(k) + (D.parse(k).getFullYear() !== new Date().getFullYear() ? ' ' + D.parse(k).getFullYear() : '');
+    return D.short(k) + (D.parse(k).getFullYear() !== D.parts(D.now()).year ? ' ' + D.parse(k).getFullYear() : '');
   },
   time12(t) {
     if (!t) return '';

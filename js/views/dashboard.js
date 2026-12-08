@@ -1,6 +1,6 @@
 /* Dashboard view, widgets, welcome card, clock, and layout customizer. */
 import { S, DEFAULT_WIDGETS, WIDGET_NAMES } from '../state.js';
-import { $, esc, safeColor, splitPair, pad, sum, D, CURRENCIES, fmtCache, money, pct } from '../core/utils.js';
+import { $, esc, safeColor, splitPair, pad, sum, D, CURRENCIES, fmtCache, money, pct, nowMs } from '../core/utils.js';
 import { ic, Brand } from '../core/icons.js';
 import { toast, openModal, mkChart, cssv, SERIES, empty, ring, setUI } from '../core/ui.js';
 import { saveSettings, byId } from '../db.js';
@@ -19,7 +19,7 @@ const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const WIDGET_SIZE = { kpis: 'w-12', today: 'w-8', habits: 'w-4', productivity: 'w-8', reminders: 'w-4', spending: 'w-4', deadlines: 'w-4', quick: 'w-4', recent: 'w-12' };
 
 function greeting() {
-  const h = new Date().getHours();
+  const h = D.parts(D.now()).hour;
   return h < 5 ? 'Good night' : h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
 }
 
@@ -46,9 +46,10 @@ function wireWelcome(el) {
 export function tickClock() {
   const c = $('#clock');
   if (!c) return;
-  const d = new Date();
-  c.firstChild.nodeValue = `${pad(((d.getHours() + 11) % 12) + 1)}:${pad(d.getMinutes())}:${pad(d.getSeconds())} `;
-  $('#clock-sub').textContent = d.getHours() < 12 ? 'AM' : 'PM';
+  const p = D.parts(D.now());
+  c.firstChild.nodeValue = `${pad(((p.hour + 11) % 12) + 1)}:${pad(p.minute)}:${pad(p.second)} `;
+  const tz = S.settings.timezone && S.settings.timezone !== 'auto' ? ` · ${S.settings.timezone.split('/').pop().replace(/_/g, ' ')}` : '';
+  $('#clock-sub').textContent = (p.hour < 12 ? 'AM' : 'PM') + tz;
 }
 
 const DASH_W = {
@@ -226,7 +227,7 @@ VIEWS.home = {
     if (hasDemo()) html += `<div class="banner warn">${ic('sparkle')}<span>You're viewing <b>demo data</b>. It's marked as sample data and can be removed at any time.</span><span class="spacer"></span><button class="btn sm" data-rm-demo>Remove demo data</button></div>`;
     if (backupReminderDue()) {
       const last = Number(S.settings.lastBackup) || 0;
-      const days = last ? Math.floor((Date.now() - last) / 864e5) : null;
+      const days = last ? Math.floor((nowMs() - last) / 864e5) : null;
       html += `<div class="banner warn" id="backup-reminder-banner">${ic('download')}<span>${days ? `It has been <b>${days} days</b> since your last JSON backup.` : 'You haven\'t exported a JSON backup yet.'} Keep a safe copy of your data.</span><span class="spacer"></span><button class="btn sm primary" data-bk-now>Export backup</button><button class="btn sm ghost" data-bk-later>Remind later</button></div>`;
     }
     html += `<div class="hero"><div><div class="eyebrow">${esc(D.long(today))}</div><h2>${greeting()}${name}</h2><p class="muted" style="margin-top:4px">${esc(summary.join(' · '))}</p></div>
@@ -242,7 +243,7 @@ VIEWS.home = {
     const bkNow = el.querySelector('[data-bk-now]');
     if (bkNow) bkNow.onclick = async () => { const m = await import('./settings.js'); m.exportBackup(); };
     const bkLater = el.querySelector('[data-bk-later]');
-    if (bkLater) bkLater.onclick = async () => { S.settings.backupDismissedAt = Date.now(); await saveSettings(); refresh(); };
+    if (bkLater) bkLater.onclick = async () => { S.settings.backupDismissedAt = nowMs(); await saveSettings(); refresh(); };
     wireWelcome(el);
     tickClock();
   },

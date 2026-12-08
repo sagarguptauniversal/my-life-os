@@ -1,7 +1,7 @@
 /* View registry, router, render loop, and sidebar badge updates. */
 import { S } from '../state.js';
 import { $, $$, D } from '../core/utils.js';
-import { destroyCharts, empty } from '../core/ui.js';
+import { destroyCharts, empty, clearUI } from '../core/ui.js';
 import { F } from '../domain/finance.js';
 import { T } from '../domain/tasks.js';
 import { H } from '../domain/habits.js';
@@ -40,6 +40,7 @@ export function updateBadges() {
 export function render(keepScroll) {
   const r = currentRoute(), changed = r !== S.route;
   S.route = r;
+  if (changed) clearUI('finMonth', 'habitDay', 'calDate', 'jDate', 'jMonth', 'taskCalMonth', 'anFrom', 'anTo');
   const y = window.scrollY;
   destroyCharts();
   const el = $('#content');

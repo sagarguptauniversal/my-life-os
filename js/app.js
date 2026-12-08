@@ -1,8 +1,8 @@
 /* My Life OS — Application entry point, shell, routing, search, notifications, boot. */
 import { S, STORES } from './state.js';
-import { $, $$, esc, D, lsGet, lsSet, fmtCache, money } from './core/utils.js';
+import { $, $$, esc, D, lsGet, lsSet, fmtCache, money, nowMs, getClockOffset, setClockOffset } from './core/utils.js';
 import { ic, Brand } from './core/icons.js';
-import { toast, modalStack, getDL, stripMd, setUI, ui } from './core/ui.js';
+import { toast, modalStack, getDL, stripMd, setUI, ui, clearUI } from './core/ui.js';
 import { DB, loadAll, saveSettings, save, removeItem, byId, registerDBHooks } from './db.js';
 import { Vault, registerVaultHooks } from './vault.js';
 import { encryptBackup, decryptBackup } from './backup.js';
@@ -162,7 +162,10 @@ function wireShell() {
   $('#quick-lock').onclick = () => { app.classList.remove('nav-open'); AppLock.lock('Locked manually'); };
   $('#menu').onclick = () => { $('#notif').hidden = true; $('#gresults').hidden = true; app.classList.add('nav-open'); };
   $('#scrim').onclick = () => app.classList.remove('nav-open');
-  $$('.sidebar a').forEach(a => a.addEventListener('click', () => app.classList.remove('nav-open')));
+  $$('.sidebar a').forEach(a => a.addEventListener('click', () => {
+    app.classList.remove('nav-open');
+    clearUI('finTab', 'taskList', 'taskView', 'goalFilter', 'anRange', 'calView', 'noteSel', 'notePreview', 'finMonth', 'habitDay', 'calDate', 'jDate', 'jMonth', 'taskCalMonth', 'anFrom', 'anTo');
+  }));
   $('#theme-btn').onclick = async () => { S.settings.theme = effectiveDark() ? 'light' : 'dark'; applyTheme(); await saveSettings(); render(true); };
   $('#bell').onclick = e => { e.stopPropagation(); $('#gresults').hidden = true; const p = $('#notif'); p.hidden = !p.hidden; renderBell(); };
   const fab = $('#fab');
@@ -243,9 +246,9 @@ registerAppLockHooks({
 /* ---------- Expose public API on window for console & Playwright tests ---------- */
 Object.assign(window, {
   S, STORES, DB, Sync, Vault, AppLock, PWA,
-  F, T, H, G, E, D,
+  F, T, H, G, E, D, nowMs, getClockOffset, setClockOffset,
   save, removeItem, saveSettings, byId,
-  refresh, go, setUI, ui, lsGet, lsSet,
+  refresh, go, setUI, ui, clearUI, lsGet, lsSet,
   openContribution, openTx, openTask, openHabit, openGoal, openEvent,
   searchAll, loadDemo, removeDemo, processRecurringTx,
   encryptBackup, decryptBackup,
@@ -275,6 +278,7 @@ async function boot() {
     checkReminders();
     if (D.today() !== lastDay) {
       lastDay = D.today();
+      clearUI('finMonth', 'habitDay', 'calDate', 'jDate', 'jMonth', 'taskCalMonth', 'anFrom', 'anTo');
       await processRecurringTx().catch(() => { });
       render(true);
     }

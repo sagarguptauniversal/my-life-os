@@ -1,6 +1,6 @@
 /* IndexedDB persistence wrapper (my-life-os v3) and state CRUD helpers. */
 import { S, STORES, DB_VERSION, DEFAULT_WIDGETS, DEFAULT_SETTINGS } from './state.js';
-import { uid, clone } from './core/utils.js';
+import { uid, clone, nowMs } from './core/utils.js';
 import { toast } from './core/ui.js';
 
 const hooks = {
@@ -96,7 +96,7 @@ export async function loadAll() {
   hooks.syncSettingsBaseline && hooks.syncSettingsBaseline();
 }
 
-export const nextTs = prev => Math.max(Date.now(), (Number(prev) || 0) + 1);
+export const nextTs = prev => Math.max(nowMs(), (Number(prev) || 0) + 1);
 
 export async function saveSettings() {
   const changed = hooks.syncSettingsChanged ? hooks.syncSettingsChanged() : true;
@@ -107,7 +107,7 @@ export async function saveSettings() {
 
 export async function save(coll, obj, opts = {}) {
   if (!obj.id) obj.id = uid();
-  if (!obj.createdAt) obj.createdAt = Date.now();
+  if (!obj.createdAt) obj.createdAt = nowMs();
   const arr = S.data[coll];
   const i = arr.findIndex(x => x.id === obj.id);
   const prev = SNAPSHOTS.get(coll + '|' + obj.id) || null;

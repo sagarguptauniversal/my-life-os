@@ -218,6 +218,7 @@ function walkFiles(dir, base = dir) {
   await p.waitForSelector('[data-backup]');
   await p.click('[data-backup]');
   await p.waitForSelector('#bk-pw');
+  await sleep(220);
   await p.fill('#bk-pw', 'BackupPassphrase!2026');
   await p.fill('#bk-pw2', 'BackupPassphrase!2026');
   await p.click('.modal [data-bk-go]');
@@ -285,6 +286,116 @@ function walkFiles(dir, base = dir) {
   await p.click('.modal [data-ok]');
   await sleep(600);
   check(await p.evaluate(() => !AppLock.enabled() && S.data.tx.length === 0 && S.data.tasks.length === 0), 'Forgot PIN clears local device data and disables App Lock');
+
+  /* ---------- 9. Tab state & date/month reset (reload + sidebar nav) ---------- */
+  await p.evaluate(async () => {
+    S.settings.onboarded = true;
+    S.settings.theme = 'dark';
+    await saveSettings();
+    await loadDemo();
+  });
+  await p.goto(APP + '#finance');
+  await p.click('.tabs button:has-text("Transactions")');
+  await sleep(100);
+  await p.goto(APP + '#habits');
+  await p.click('[data-day="-1"]');
+  await sleep(100);
+  // Navigate away via sidebar then back to Habits via sidebar -> should show Today
+  await p.click('.sidebar a[data-route="home"]');
+  await sleep(100);
+  await p.click('.sidebar a[data-route="habits"]');
+  await sleep(150);
+  const habitTodayBtn = await p.textContent('[data-day="0"]');
+  check(habitTodayBtn.trim() === 'Today', 'Opening Habits via sidebar resets date to Today automatically', habitTodayBtn);
+
+  // Switch Finance -> Transactions & reload page -> should reset to Overview & current month
+  await p.goto(APP + '#finance');
+  await p.click('.tabs button:has-text("Transactions")');
+  await p.goto(APP + '#goals');
+  await p.click('.tabs button:has-text("Completed")');
+  await p.reload();
+  await sleep(400);
+  await p.goto(APP + '#finance');
+  await sleep(200);
+  const finActiveTab = await p.textContent('#content .tabs button.on');
+  await p.goto(APP + '#goals');
+  await sleep(150);
+  const goalActiveTab = await p.textContent('#content .tabs button.on');
+  const noUiLs = await p.evaluate(() => localStorage.getItem('lifeos:ui') === null);
+  check(
+    finActiveTab.trim() === 'Overview' && goalActiveTab.trim() === 'Ongoing' && noUiLs,
+    'Page reload resets active tabs and stores no stale lifeos:ui state',
+    JSON.stringify({ finActiveTab, goalActiveTab, noUiLs })
+  );
+
+  /* ---------- 10. Notes Back navigation (Desktop & reload) ---------- */
+  await p.goto(APP + '#notes');
+  await p.waitForSelector('.n-item');
+  const firstNoteBefore = await p.evaluate(() => ({ id: S.data.notes[0].id, upd: S.data.notes[0].updatedAt, body: S.data.notes[0].body }));
+  await p.click('.n-item >> nth=0');
+  await p.waitForSelector('.n-ed-h [data-back]');
+  const backVisibleDesktop = await p.isVisible('.n-ed-h [data-back]');
+  await p.click('.n-ed-h [data-back]');
+  await sleep(200);
+  const backStateDesktop = await p.evaluate((prev) => {
+    const cur = byId('notes', prev.id);
+    const activeSel = document.querySelector('.n-item.on');
+    const emptyPrompt = document.querySelector('#n-editor .empty');
+    return {
+      unchanged: cur && cur.updatedAt === prev.upd && cur.body === prev.body,
+      clearedSel: !activeSel && !!emptyPrompt,
+    };
+  }, firstNoteBefore);
+  check(backVisibleDesktop && backStateDesktop.unchanged && backStateDesktop.clearedSel, 'Notes Back button works on desktop without modifying note', JSON.stringify({ backVisibleDesktop, ...backStateDesktop }));
+
+  // Even if reloaded while a note is open, reload returns cleanly to notes list
+  await p.click('.n-item >> nth=0');
+  await p.waitForSelector('#n-title');
+  await p.reload();
+  await sleep(400);
+  check(await p.evaluate(() => !document.querySelector('.n-item.on') && !document.querySelector('.notes')?.classList.contains('editing')), 'Reloading while viewing a note returns cleanly to notes list');
+
+  /* ---------- 11. Plus (+) icon color in Dark Mode on Tasks, Notes & Records ---------- */
+  const iconColors = {};
+  for (const [label, route, sel] of [
+    ['tasks', '#tasks', '[data-new]'],
+    ['notes', '#notes', '[data-newnote]'],
+    ['recordsList', '#records', '[data-additem]'],
+  ]) {
+    await p.goto(APP + route);
+    await p.waitForSelector(sel);
+    iconColors[label] = await p.evaluate((s) => {
+      const btn = document.querySelector(s), svg = btn && btn.querySelector('svg.ic');
+      return { btnColor: getComputedStyle(btn).color, svgColor: getComputedStyle(svg).color };
+    }, sel);
+  }
+  const allBlackIcons = Object.values(iconColors).every(x => x.btnColor === 'rgb(11, 14, 28)' && x.svgColor === 'rgb(11, 14, 28)');
+  check(allBlackIcons, 'Dark mode primary + buttons render black icon matching + New task across Tasks, Notes & Records', JSON.stringify(iconColors));
+
+  /* ---------- 12. Server-calibrated clock & synced timezone ---------- */
+  const tzSync = await p.evaluate(async () => {
+    const beforeMs = nowMs();
+    setClockOffset(Date.now() + 7200000, 40);
+    const afterMs = nowMs();
+    const bump = afterMs - beforeMs;
+    S.settings.timezone = 'UTC';
+    await saveSettings();
+    const utcToday = D.today();
+    const utcParts = D.parts(new Date(Date.UTC(2026, 11, 8, 20, 0, 0)), 'UTC');
+    const istParts = D.parts(new Date(Date.UTC(2026, 11, 8, 20, 0, 0)), 'Asia/Kolkata');
+    go('home');
+    await new Promise(r => setTimeout(r, 100));
+    const subTxt = document.getElementById('clock-sub')?.textContent || '';
+    localStorage.removeItem('lifeos:clockOffset');
+    S.settings.timezone = 'auto';
+    await saveSettings();
+    return { bumpOk: bump > 7000000 && bump < 7400000, utcToday, utcDay: utcParts.day, istDay: istParts.day, subTxt };
+  });
+  check(
+    tzSync.bumpOk && tzSync.utcDay === 8 && tzSync.istDay === 9 && tzSync.subTxt.includes('UTC'),
+    'Server clock offset & synced IANA timezone adjust timestamps, dates, and Dashboard clock consistently',
+    JSON.stringify(tzSync)
+  );
 
   check(errs.length === 0, 'No page errors', errs.join(' | '));
   await b.close();

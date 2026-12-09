@@ -5,6 +5,7 @@ import { ic } from '../core/icons.js';
 import { toast, empty, ui, setUI, monthNav, wireMonthNav } from '../core/ui.js';
 import { save, byId } from '../db.js';
 import { PRIORITIES, STATUSES, T } from '../domain/tasks.js';
+import { taskFocusMinutes, openFocusModal } from '../domain/focus.js';
 import { openTask, prioPill, wireTaskLines } from '../modals.js';
 import { VIEWS, refresh } from './registry.js';
 
@@ -17,10 +18,12 @@ export function monthGrid(ym, cellFn, sel) {
 
 function taskRowHTML(t) {
   const subs = t.subtasks || [], sd = subs.filter(s => s.done).length, goal = t.goalId && byId('goals', t.goalId);
+  const fMins = taskFocusMinutes(t);
   return `<div class="task-row ${T.done(t) ? 'done' : ''}" data-task="${esc(t.id)}"><span class="prio prio-${esc(t.priority || 'Low')}" title="${esc(t.priority)} priority"></span>
     <button class="check round ${T.done(t) ? 'on' : ''}" data-tcheck="${esc(t.id)}" aria-label="Toggle complete">${ic('check')}</button>
-    <div class="t" data-topen="${esc(t.id)}"><div class="title">${esc(t.title)}</div><div class="meta">${T.dueLabel(t)}${t.status === 'In Progress' ? '<span class="pill info" style="height:18px">In progress</span>' : t.status === 'On Hold' ? '<span class="pill warn" style="height:18px">On hold</span>' : ''}${t.category ? `<span>${esc(t.category)}</span>` : ''}${t.recur && t.recur !== 'none' ? `<span title="Repeats ${esc(t.recur)}">${ic('repeat')} ${esc(t.recur)}</span>` : ''}${goal ? `<span>${ic('target')} ${esc(goal.title)}</span>` : ''}${(t.tags || []).map(x => `<span class="tag">#${esc(x)}</span>`).join('')}${t.remind !== '' && t.remind != null && t.due ? `<span title="Reminder set">${ic('bell')}</span>` : ''}</div></div>
+    <div class="t" data-topen="${esc(t.id)}"><div class="title">${esc(t.title)}</div><div class="meta">${T.dueLabel(t)}${t.status === 'In Progress' ? '<span class="pill info" style="height:18px">In progress</span>' : t.status === 'On Hold' ? '<span class="pill warn" style="height:18px">On hold</span>' : ''}${t.category ? `<span>${esc(t.category)}</span>` : ''}${t.recur && t.recur !== 'none' ? `<span title="Repeats ${esc(t.recur)}">${ic('repeat')} ${esc(t.recur)}</span>` : ''}${fMins ? `<span title="Focus logged">${ic('timer')} ${fMins}m</span>` : ''}${goal ? `<span>${ic('target')} ${esc(goal.title)}</span>` : ''}${(t.tags || []).map(x => `<span class="tag">#${esc(x)}</span>`).join('')}${t.remind !== '' && t.remind != null && t.due ? `<span title="Reminder set">${ic('bell')}</span>` : ''}</div></div>
     ${subs.length ? `<button class="btn ghost sm" data-subs="${esc(t.id)}" title="Subtasks">${ic('checklist')} ${sd}/${subs.length}</button>` : ''}
+    ${!T.done(t) ? `<button class="btn ghost icon sm" data-tfocus="${esc(t.id)}" aria-label="Start focus timer" title="Start focus timer">${ic('play')}</button>` : ''}
     <button class="btn ghost icon sm" data-star="${esc(t.id)}" aria-label="Toggle important" style="color:${t.important ? 'var(--warn)' : 'var(--faint)'}">${ic('star')}</button>
     <span class="hide-sm">${prioPill(t.priority)}</span></div>
     ${subs.length ? `<div class="task-subs" data-subs-for="${esc(t.id)}" hidden>${subs.map(s => `<label class="row nowrap" style="gap:9px;padding:3px 0;font-size:13px"><input type="checkbox" data-sub="${esc(t.id)}:${esc(s.id)}" ${s.done ? 'checked' : ''} style="accent-color:var(--accent);width:15px;height:15px"><span style="${s.done ? 'text-decoration:line-through;color:var(--muted)' : ''}">${esc(s.text)}</span></label>`).join('')}</div>` : ''}`;
@@ -28,6 +31,7 @@ function taskRowHTML(t) {
 
 function wireTaskRows(el) {
   wireTaskLines(el);
+  el.querySelectorAll('[data-tfocus]').forEach(b => b.onclick = () => openFocusModal(byId('tasks', b.dataset.tfocus)));
   el.querySelectorAll('[data-star]').forEach(b => b.onclick = () => { const t = byId('tasks', b.dataset.star); t.important = !t.important; save('tasks', t); });
   el.querySelectorAll('[data-subs]').forEach(b => b.onclick = () => {
     const s = el.querySelector(`[data-subs-for="${b.dataset.subs}"]`);

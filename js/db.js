@@ -8,6 +8,7 @@ const hooks = {
   syncSettingsBaseline: null,
   syncSettingsChanged: null,
   refresh: null,
+  sealRecord: null,
 };
 
 export function registerDBHooks(h) {
@@ -86,7 +87,7 @@ export async function loadAll() {
   SNAPSHOTS.clear();
   for (const s of STORES) {
     S.data[s] = await DB.all(s);
-    if (s !== 'meta') S.data[s].forEach(r => setSnapshot(s, r));
+    if (s !== 'meta') S.data[s].forEach(r => { if (!(r && r._zk)) setSnapshot(s, r); });
   }
   const st = S.data.meta.find(m => m.id === 'settings');
   S.settings = Object.assign(clone(DEFAULT_SETTINGS), st || {});
@@ -115,7 +116,8 @@ export async function save(coll, obj, opts = {}) {
   if (i >= 0) arr[i] = obj; else arr.push(obj);
   setSnapshot(coll, obj);
   try {
-    await DB.put(coll, obj);
+    const toWrite = hooks.sealRecord ? await hooks.sealRecord(coll, obj) : obj;
+    await DB.put(coll, toWrite);
     if (hooks.syncTrack) await hooks.syncTrack(coll, obj.id, 'put', obj, prev);
   } catch (e) {
     toast('Could not save. Your browser storage may be full or blocked.', 'bad');

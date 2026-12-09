@@ -331,6 +331,7 @@ export function md(src) {
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
     .replace(/(^|[^*])\*([^*]+)\*/g, '$1<em>$2</em>')
     .replace(/~~([^~]+)~~/g, '<del>$1</del>')
+    .replace(/\[\[([^[\]\n]+)\]\]/g, '<button type="button" class="wiki-link" data-wiki="$1">[[$1]]</button>')
     .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
   const flushP = () => { if (para.length) { out += `<p>${inline(para.join('<br>'))}</p>`; para = []; } };
   const closeL = () => { if (list) { out += `</${list}>`; list = null; } };

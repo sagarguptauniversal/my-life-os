@@ -7,6 +7,7 @@ import { DB, loadAll, saveSettings, save, removeItem, byId, registerDBHooks } fr
 import { Vault, registerVaultHooks } from './vault.js';
 import { encryptBackup, decryptBackup } from './backup.js';
 import { AppLock, registerAppLockHooks } from './applock.js';
+import { ZK, registerZKHooks } from './zk.js';
 import { Sync, registerSyncHooks } from './sync.js';
 import { PWA } from './pwa.js';
 import { F, processRecurringTx } from './domain/finance.js';
@@ -14,6 +15,8 @@ import { T, registerTaskHooks } from './domain/tasks.js';
 import { H } from './domain/habits.js';
 import { G } from './domain/goals.js';
 import { E } from './domain/calendar.js';
+import { Focus, registerFocusHooks, openFocusModal } from './domain/focus.js';
+import { parseQuickInput } from './domain/nlp.js';
 import { computeAlerts, checkReminders, registerReminderHooks } from './domain/reminders.js';
 import { openTx, openTask, openHabit, openGoal, openEvent, openDebt, openContribution } from './modals.js';
 import { QUICK } from './quick.js';
@@ -86,7 +89,7 @@ export function applyShell() {
   const app = $('#app');
   if (app) app.classList.toggle('collapsed', !!S.settings.sidebarCollapsed);
   const ql = $('#quick-lock');
-  if (ql) ql.hidden = !AppLock.enabled();
+  if (ql) ql.hidden = !(AppLock.enabled() || ZK.enabled());
 }
 
 /* ---------- Global search ---------- */
@@ -108,28 +111,75 @@ export function searchAll(q) {
   return out;
 }
 
+async function runQuickAdd(parsed, editOnly = false) {
+  if (!parsed) return;
+  if (parsed.kind === 'tx') {
+    if (editOnly) { openTx(parsed.data); return; }
+    await save('tx', parsed.data);
+    toast('Transaction added', 'good');
+  } else if (parsed.kind === 'task') {
+    if (editOnly) { openTask(parsed.data); return; }
+    await save('tasks', parsed.data);
+    toast('Task added', 'good');
+  } else if (parsed.kind === 'event') {
+    if (editOnly) { openEvent(parsed.data); return; }
+    await save('events', parsed.data);
+    toast('Event added', 'good');
+  } else if (parsed.kind === 'note') {
+    const saved = await save('notes', parsed.data);
+    setUI('noteSel', saved.id);
+    setUI('noteFolder', 'all');
+    go('notes');
+    toast('Note created', 'good');
+  } else if (parsed.kind === 'journal') {
+    const cur = byId('journal', parsed.data.date);
+    const body = cur && cur.body ? `${cur.body}\n\n${parsed.data.body}` : parsed.data.body;
+    await save('journal', { id: parsed.data.date, date: parsed.data.date, mood: cur ? cur.mood : '', energy: cur ? cur.energy : '', body });
+    setUI('jDate', parsed.data.date);
+    setUI('jMonth', D.ym(parsed.data.date));
+    go('journal');
+    toast('Added to journal', 'good');
+  }
+}
+
 function wireSearch() {
   const inp = $('#gsearch'), box = $('#gresults');
-  let sel = 0, res = [];
+  let sel = 0, entries = [], nlp = null;
   const draw = () => {
-    res = searchAll(inp.value);
-    if (!inp.value.trim()) { box.hidden = true; return; }
+    const raw = inp.value;
+    if (!raw.trim()) { box.hidden = true; return; }
+    nlp = parseQuickInput(raw);
+    const res = searchAll(raw);
+    entries = [];
+    if (nlp) entries.push({ fn: () => runQuickAdd(nlp, false) });
+    res.forEach(r => entries.push(r));
     box.hidden = false;
-    sel = Math.min(sel, Math.max(0, res.length - 1));
-    let lastG = '';
-    box.innerHTML = res.length ? res.map((r, i) => {
+    sel = Math.min(sel, Math.max(0, entries.length - 1));
+    let idx = 0, lastG = '';
+    const nlpHtml = nlp ? `<div class="sr-group">Quick Add</div><div class="sr-item ${sel === idx ? 'sel' : ''}" data-i="${idx++}" data-nlp="save">${ic('sparkle')}<div style="min-width:0;flex:1"><div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(nlp.label)}</div><div class="sub">Enter to save immediately</div></div>${nlp.kind !== 'note' && nlp.kind !== 'journal' ? '<button type="button" class="btn ghost sm" data-nlp="edit">Edit…</button>' : ''}</div>` : '';
+    const resHtml = res.map(r => {
       const g = r.group !== lastG ? `<div class="sr-group">${r.group}</div>` : '';
       lastG = r.group;
-      return `${g}<div class="sr-item ${i === sel ? 'sel' : ''}" data-i="${i}">${ic(r.icon)}<div style="min-width:0"><div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.title)}</div><div class="sub">${esc(r.sub || '')}</div></div></div>`;
-    }).join('') : `<div class="empty" style="padding:20px">${ic('search')}<b>No results for “${esc(inp.value)}”</b></div>`;
-    box.querySelectorAll('[data-i]').forEach(x => x.onmousedown = e => { e.preventDefault(); pickRes(+x.dataset.i); });
+      const curIdx = idx++;
+      return `${g}<div class="sr-item ${curIdx === sel ? 'sel' : ''}" data-i="${curIdx}">${ic(r.icon)}<div style="min-width:0"><div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.title)}</div><div class="sub">${esc(r.sub || '')}</div></div></div>`;
+    }).join('');
+    box.innerHTML = entries.length ? (nlpHtml + resHtml) : `<div class="empty" style="padding:20px">${ic('search')}<b>No results for “${esc(raw)}”</b><div class="muted" style="font-size:12px;margin-top:4px">Try: spent 250 coffee · pay bill tomorrow 6pm · note: Idea</div></div>`;
+    box.querySelectorAll('[data-nlp="edit"]').forEach(b => b.onmousedown = e => {
+      e.preventDefault(); e.stopPropagation();
+      const cur = nlp; inp.value = ''; box.hidden = true; inp.blur();
+      runQuickAdd(cur, true);
+    });
+    box.querySelectorAll('[data-i]').forEach(x => x.onmousedown = e => {
+      if (e.target.closest('[data-nlp="edit"]')) return;
+      e.preventDefault(); pickRes(+x.dataset.i);
+    });
   };
-  const pickRes = i => { const r = res[i]; if (!r) return; inp.value = ''; box.hidden = true; inp.blur(); r.fn(); };
+  const pickRes = i => { const r = entries[i]; if (!r) return; inp.value = ''; box.hidden = true; inp.blur(); r.fn(); };
   inp.oninput = () => { sel = 0; draw(); };
   inp.onfocus = draw;
   inp.onblur = () => setTimeout(() => box.hidden = true, 120);
   inp.onkeydown = e => {
-    if (e.key === 'ArrowDown') { e.preventDefault(); sel = Math.min(res.length - 1, sel + 1); draw(); }
+    if (e.key === 'ArrowDown') { e.preventDefault(); sel = Math.min(entries.length - 1, sel + 1); draw(); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); sel = Math.max(0, sel - 1); draw(); }
     else if (e.key === 'Enter') { e.preventDefault(); pickRes(sel); }
     else if (e.key === 'Escape') { inp.value = ''; box.hidden = true; inp.blur(); }
@@ -159,7 +209,11 @@ export function renderBell() {
 function wireShell() {
   const app = $('#app');
   $('#collapse').onclick = async () => { S.settings.sidebarCollapsed = !S.settings.sidebarCollapsed; applyShell(); await saveSettings(); setTimeout(() => S.charts.forEach(c => c.resize()), 260); };
-  $('#quick-lock').onclick = () => { app.classList.remove('nav-open'); AppLock.lock('Locked manually'); };
+  $('#quick-lock').onclick = () => {
+    app.classList.remove('nav-open');
+    if (ZK.enabled() && !ZK.locked) ZK.lock(AppLock.enabled() ? '' : 'Zero-Knowledge workspace locked');
+    if (AppLock.enabled()) AppLock.lock('Locked manually');
+  };
   $('#menu').onclick = () => { $('#notif').hidden = true; $('#gresults').hidden = true; app.classList.add('nav-open'); };
   $('#scrim').onclick = () => app.classList.remove('nav-open');
   $$('.sidebar a').forEach(a => a.addEventListener('click', () => {
@@ -178,7 +232,7 @@ function wireShell() {
 
   let gPending = 0;
   document.addEventListener('keydown', e => {
-    if (AppLock.locked) {
+    if (AppLock.locked || ZK.locked) {
       if (e.key === 'Escape' && modalStack.length) modalStack[modalStack.length - 1].close();
       return;
     }
@@ -221,6 +275,7 @@ registerDBHooks({
   syncTrack: (store, id, op, rec, prev) => Sync.track(store, id, op, rec, prev),
   syncSettingsBaseline: () => Sync.settingsBaseline(),
   syncSettingsChanged: () => Sync.settingsChanged(),
+  sealRecord: (coll, obj) => ZK.sealRecord(coll, obj),
   refresh,
 });
 registerVaultHooks({
@@ -228,6 +283,7 @@ registerVaultHooks({
   refresh,
 });
 registerTaskHooks({ refresh });
+registerFocusHooks({ refresh });
 registerReminderHooks({ go, renderBell });
 registerSyncHooks({
   refresh,
@@ -236,20 +292,31 @@ registerSyncHooks({
   applyTheme,
   applyShell,
   clearFmtCache: () => { for (const k in fmtCache) delete fmtCache[k]; },
+  sealRecord: (coll, obj) => ZK.sealRecord(coll, obj),
+  unsealRecord: (coll, raw) => ZK.unsealRecord(coll, raw),
 });
 registerSettingsHooks({ applyTheme, applyShell });
 registerAppLockHooks({
   onResetErase: () => performDeviceErase({ scope: 'device' }),
   onLockStateChange: () => applyShell(),
 });
+registerZKHooks({
+  onUnlock: async () => {
+    await ensureDefaultLists();
+    await processRecurringTx().catch(() => { });
+    refresh();
+    renderBell();
+  },
+  onStateChange: () => applyShell(),
+});
 
 /* ---------- Expose public API on window for console & Playwright tests ---------- */
 Object.assign(window, {
-  S, STORES, DB, Sync, Vault, AppLock, PWA,
-  F, T, H, G, E, D, nowMs, getClockOffset, setClockOffset,
+  S, STORES, DB, Sync, Vault, AppLock, ZK, PWA,
+  F, T, H, G, E, Focus, parseQuickInput, D, nowMs, getClockOffset, setClockOffset,
   save, removeItem, saveSettings, byId,
   refresh, go, setUI, ui, clearUI, lsGet, lsSet,
-  openContribution, openTx, openTask, openHabit, openGoal, openEvent,
+  openContribution, openTx, openTask, openHabit, openGoal, openEvent, openFocusModal,
   searchAll, loadDemo, removeDemo, processRecurringTx,
   encryptBackup, decryptBackup,
 });
@@ -261,11 +328,15 @@ async function boot() {
   wireSearch();
   const ok = await DB.open();
   if (ok) { try { await loadAll(); } catch (e) { console.error(e); } }
-  await ensureDefaultLists();
-  try { await processRecurringTx(); } catch (e) { console.error(e); }
+  const zkLocked = ZK.init();
+  if (!zkLocked) {
+    await ensureDefaultLists();
+    try { await processRecurringTx(); } catch (e) { console.error(e); }
+  }
   applyTheme();
   applyShell();
   AppLock.init();
+  Focus.init();
   if (!ok) toast("Browser storage is unavailable here. Changes won't be kept after you close this tab.", 'bad');
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch { }
   render();

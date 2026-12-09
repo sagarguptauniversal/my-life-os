@@ -1,10 +1,13 @@
 /* Reusable create/edit modals and shared row templates. */
 import { S } from './state.js';
-import { esc, D, clone, sum, money } from './core/utils.js';
+import { esc, D, clone, sum, money, nowMs } from './core/utils.js';
 import { ic } from './core/icons.js';
 import { toast, formModal, confirmBox, PALETTE, setUI } from './core/ui.js';
 import { save, removeItem, saveSettings, byId } from './db.js';
 import { F, nextRecurDate, processRecurringTx } from './domain/finance.js';
+import { matchCategoryRule } from './domain/nlp.js';
+import { openFocusModal } from './domain/focus.js';
+import { exportCalendarICS } from './domain/ics.js';
 import { PRIORITIES, STATUSES, T } from './domain/tasks.js';
 import { GOAL_CATS, G } from './domain/goals.js';
 import { REMIND_OPTS } from './domain/reminders.js';
@@ -46,7 +49,9 @@ export function budgetWarn(cat, ym) {
 
 export function openTx(tx, defaults = {}) {
   const isNew = !tx;
-  const v = tx ? clone(tx) : Object.assign({ type: 'expense', date: D.today(), method: S.settings.methods[0], category: '', recur: 'none', recurUntil: '' }, defaults);
+  const linkedDebt = tx && tx.splitDebtId ? byId('debts', tx.splitDebtId) : null;
+  const v = tx ? clone(tx) : Object.assign({ type: 'expense', date: D.today(), method: S.settings.methods[0], category: '', recur: 'none', recurUntil: '', split: false, splitPerson: '', splitOwed: '' }, defaults);
+  if (linkedDebt && !v.split) { v.split = true; v.splitPerson = v.splitPerson || linkedDebt.person; v.splitOwed = v.splitOwed || linkedDebt.amount; }
   if (!v.recur) v.recur = 'none';
   const fields = [
     { name: 'type', type: 'seg', cls: 'type-exp', options: [{ value: 'expense', label: 'Expense' }, { value: 'income', label: 'Income' }] },
@@ -63,8 +68,14 @@ export function openTx(tx, defaults = {}) {
       { name: 'recur', label: 'Repeat', type: 'select', options: [{ value: 'none', label: 'Does not repeat' }, { value: 'daily', label: 'Daily' }, { value: 'weekly', label: 'Weekly' }, { value: 'monthly', label: 'Monthly' }, { value: 'yearly', label: 'Yearly' }] },
       { name: 'recurUntil', label: 'Repeat until', type: 'date', when: x => x.recur && x.recur !== 'none' },
     ] },
+    { name: 'split', label: 'Split this expense (track share owed to me)', type: 'checkbox', when: x => x.type === 'expense' },
+    { type: 'row', fields: [
+      { name: 'splitPerson', label: 'Split with', placeholder: 'Person name', required: true, when: x => x.type === 'expense' && x.split },
+      { name: 'splitOwed', label: 'They owe me', type: 'money', required: true, when: x => x.type === 'expense' && x.split },
+    ] },
     { name: 'note', label: 'Notes', type: 'textarea', rows: 2, placeholder: 'Optional' },
   ];
+  let manualCat = !isNew && !!v.category;
   fields._onChange = form => {
     const t = form.querySelector('[name=type]').value, sel = form.querySelector('[name=category]');
     if (sel.dataset.for === t) return;
@@ -75,7 +86,7 @@ export function openTx(tx, defaults = {}) {
     const ni = form.querySelector('[data-new-for="category"]');
     if (ni) { ni.hidden = true; ni.value = ''; }
   };
-  formModal({
+  const m = formModal({
     title: isNew ? 'Add transaction' : 'Edit transaction',
     fields,
     values: v,
@@ -83,6 +94,10 @@ export function openTx(tx, defaults = {}) {
     onSubmit: async vals => {
       if (vals.recur !== 'none' && vals.recurUntil && vals.recurUntil < vals.date) {
         toast('"Repeat until" must be after the transaction date.', 'bad');
+        return false;
+      }
+      if (vals.type === 'expense' && vals.split && vals.splitOwed > vals.amount) {
+        toast('"They owe me" cannot exceed the total expense.', 'bad');
         return false;
       }
       await ensureCat(vals.type === 'income' ? 'incomeCats' : 'expenseCats', vals.category);
@@ -96,24 +111,90 @@ export function openTx(tx, defaults = {}) {
       } else if (isNew || prevDate !== o.date || prevRecur !== o.recur || !o.recurNext) {
         o.recurNext = nextRecurDate(o.date, o.recur);
       }
+      if (o.type !== 'expense' || !o.split) {
+        if (o.splitDebtId) {
+          const oldD = byId('debts', o.splitDebtId);
+          if (oldD && !oldD.settled) await removeItem('debts', oldD.id, { silent: true });
+        }
+        o.split = false;
+        o.splitPerson = '';
+        o.splitOwed = '';
+        o.splitDebtId = '';
+      } else {
+        o.splitOwed = Math.round(Number(o.splitOwed) * 100) / 100;
+      }
       await save('tx', o, { silent: true });
+      if (o.type === 'expense' && o.split) {
+        const existingDebt = o.splitDebtId ? byId('debts', o.splitDebtId) : null;
+        const dRec = Object.assign(existingDebt || {}, {
+          direction: 'owed',
+          person: o.splitPerson,
+          amount: o.splitOwed,
+          date: o.date,
+          note: `Split: ${o.desc || o.category}`,
+          txId: o.id,
+          settled: existingDebt ? !!existingDebt.settled : false,
+        });
+        await save('debts', dRec, { silent: true });
+        if (o.splitDebtId !== dRec.id) {
+          o.splitDebtId = dRec.id;
+          await save('tx', o, { silent: true });
+        }
+      }
       const extra = o.recur !== 'none' ? await processRecurringTx() : 0;
       refresh();
       toast(isNew ? `${vals.type === 'income' ? 'Income' : 'Expense'} of ${money(o.amount)} added${extra ? ` (+${extra} due occurrence${extra > 1 ? 's' : ''})` : ''}` : 'Transaction updated');
       if (isNew && vals.type === 'expense') budgetWarn(vals.category, D.ym(vals.date));
     },
-    onDelete: tx ? () => confirmBox({ title: 'Delete transaction?', message: `${money(tx.amount)} · ${tx.category} on ${D.fmt(tx.date)}` }).then(async ok => { if (ok) { await removeItem('tx', tx.id); toast('Transaction deleted'); } return ok; }) : null,
+    onDelete: tx ? () => confirmBox({ title: 'Delete transaction?', message: `${money(tx.amount)} · ${tx.category} on ${D.fmt(tx.date)}` }).then(async ok => {
+      if (ok) {
+        if (tx.splitDebtId) {
+          const d = byId('debts', tx.splitDebtId);
+          if (d && !d.settled) await removeItem('debts', d.id, { silent: true });
+        }
+        await removeItem('tx', tx.id);
+        toast('Transaction deleted');
+      }
+      return ok;
+    }) : null,
   });
+  const modalEl = m && m.el;
+  if (modalEl) {
+    const catSel = modalEl.querySelector('[name=category]');
+    const descInp = modalEl.querySelector('[name=desc]');
+    const typeInp = modalEl.querySelector('[name=type]');
+    const amtInp = modalEl.querySelector('[name=amount]');
+    const splitCb = modalEl.querySelector('[name=split]');
+    const splitOwedInp = modalEl.querySelector('[name=splitOwed]');
+    if (catSel) catSel.addEventListener('change', () => { manualCat = true; });
+    if (descInp && catSel) {
+      descInp.addEventListener('input', () => {
+        if (manualCat) return;
+        const r = matchCategoryRule(descInp.value, typeInp ? typeInp.value : 'expense');
+        if (r && [...catSel.options].some(o => o.value === r.category || o.textContent === r.category)) {
+          catSel.value = r.category;
+        }
+      });
+    }
+    if (splitCb && splitOwedInp && amtInp) {
+      splitCb.addEventListener('change', () => {
+        if (splitCb.checked && !splitOwedInp.value && Number(amtInp.value) > 0) {
+          splitOwedInp.value = String(Math.round((Number(amtInp.value) / 2) * 100) / 100);
+        }
+      });
+    }
+  }
 }
 
 export function openTask(task, defaults = {}) {
   const isNew = !task;
   const v = task ? clone(task) : Object.assign({ priority: 'Medium', status: 'Not Started', recur: 'none', category: S.settings.taskCats[0], remind: '', subtasks: [] }, defaults);
   if (v.remind == null) v.remind = '';
-  formModal({
+  const m = formModal({
     title: isNew ? 'New task' : 'Edit task',
     size: 'lg',
     submitText: isNew ? 'Create task' : 'Save',
+    extraFooter: task ? `<button class="btn" type="button" data-tk-focus>${ic('timer')} Focus</button>` : '',
     values: v,
     fields: [
       { name: 'title', label: 'Title', required: true, placeholder: 'What needs doing?' },
@@ -140,13 +221,15 @@ export function openTask(task, defaults = {}) {
       if (vals.recur !== 'none' && !vals.due) { toast('Repeating tasks need a due date.', 'bad'); return false; }
       await ensureCat('taskCats', vals.category);
       const o = Object.assign(task || {}, vals);
-      if (o.status === 'Completed' && !o.completedAt) { o.completedAt = Date.now(); o.completedOn = D.today(); }
+      if (o.status === 'Completed' && !o.completedAt) { o.completedAt = nowMs(); o.completedOn = D.today(); }
       if (o.status !== 'Completed') { o.completedAt = null; o.completedOn = null; }
       await save('tasks', o);
       toast(isNew ? 'Task created' : 'Task saved');
     },
     onDelete: task ? () => confirmBox({ title: 'Delete task?', message: `"${task.title}" will be removed permanently.` }).then(async ok => { if (ok) { await removeItem('tasks', task.id); toast('Task deleted'); } return ok; }) : null,
   });
+  const fBtn = m && m.el && m.el.querySelector('[data-tk-focus]');
+  if (fBtn) fBtn.onclick = () => { m.close(); openFocusModal(task); };
 }
 
 export function openHabit(h) {
@@ -213,9 +296,10 @@ export function openEvent(ev, defaults = {}) {
   const isNew = !ev;
   const v = ev ? clone(ev) : Object.assign({ date: D.today(), time: '', recur: 'none', remind: '', color: PALETTE[0], allDay: false }, defaults);
   if (v.remind == null) v.remind = '';
-  formModal({
+  const m = formModal({
     title: isNew ? 'New event' : 'Edit event',
     submitText: isNew ? 'Create event' : 'Save',
+    extraFooter: ev ? `<button class="btn" type="button" data-ev-ics>${ic('download')} .ics</button>` : '',
     values: v,
     fields: [
       { name: 'title', label: 'Title', required: true, placeholder: 'e.g. Dentist appointment' },
@@ -239,6 +323,8 @@ export function openEvent(ev, defaults = {}) {
     },
     onDelete: ev ? () => confirmBox({ title: 'Delete event?', message: `"${ev.title}"${ev.recur && ev.recur !== 'none' ? ' and all its repeats' : ''} will be removed.` }).then(async ok => { if (ok) { await removeItem('events', ev.id); toast('Event deleted'); } return ok; }) : null,
   });
+  const icsBtn = m && m.el && m.el.querySelector('[data-ev-ics]');
+  if (icsBtn) icsBtn.onclick = () => exportCalendarICS({ events: [ev], includeTasks: false, includeDates: false, filename: `event-${ev.date || D.today()}.ics` });
 }
 
 export function openQuickNote() {

@@ -1,9 +1,12 @@
 /* Notes view: folders, search, markdown editor, live preview. */
 import { S } from '../state.js';
-import { $, esc, debounce } from '../core/utils.js';
+import { $, esc, D, debounce } from '../core/utils.js';
 import { ic } from '../core/icons.js';
 import { confirmDelete, formModal, md, stripMd, empty, ui, setUI } from '../core/ui.js';
 import { save, removeItem, saveSettings, byId } from '../db.js';
+import { attachWikiAutocomplete, findBacklinks, wireWikiLinks } from '../domain/backlinks.js';
+import { openTask } from '../modals.js';
+import { goalDetail } from './goals.js';
 import { VIEWS, go, refresh } from './registry.js';
 
 function filteredNotes() {
@@ -43,6 +46,7 @@ function drawEditor(n) {
   }
   const preview = ui('notePreview', false);
   const folders = [...new Set([...S.settings.noteFolders, n.folder].filter(Boolean))];
+  const bls = findBacklinks(n.title, n.id);
   box.innerHTML = `<div class="n-ed-h"><button class="btn ghost sm" data-back aria-label="Back to notes list">${ic('left')} Back</button>
     <div class="md-tools" ${preview ? 'hidden' : ''}>${[['bold', '**', '**'], ['italic', '*', '*'], ['heading', '## ', ''], ['list', '- ', ''], ['checklist', '- [ ] ', ''], ['code', '`', '`']].map(([i, a, b]) => `<button class="btn ghost icon sm" data-md="${esc(a)}|${esc(b)}" title="${i}" aria-label="${i}">${ic(i)}</button>`).join('')}</div>
     <span class="spacer"></span><span class="faint" style="font-size:12px" id="n-saved">Saved</span>
@@ -51,7 +55,8 @@ function drawEditor(n) {
     <button class="btn ghost icon sm danger" data-ndel aria-label="Delete note">${ic('trash')}</button></div>
     <input class="n-title" id="n-title" placeholder="Untitled" value="${esc(n.title)}">
     <div class="n-meta"><select class="input sm" id="n-folder"><option value="">No folder</option>${folders.map(f => `<option value="${esc(f)}" ${n.folder === f ? 'selected' : ''}>${esc(f)}</option>`).join('')}</select><div class="row nowrap" style="gap:6px;flex:1 1 160px;min-width:0">${ic('tag')}<input class="input sm" id="n-tags" placeholder="Tags, comma separated" value="${esc((n.tags || []).join(', '))}"></div></div>
-    ${preview ? `<div class="md">${md(n.body) || '<p class="muted">Nothing to preview yet.</p>'}</div>` : `<textarea class="n-body" id="n-body" placeholder="Start writing… Markdown works: # heading, **bold**, - list, - [ ] checkbox">${esc(n.body)}</textarea>`}`;
+    ${preview ? `<div class="md">${md(n.body) || '<p class="muted">Nothing to preview yet.</p>'}</div>` : `<textarea class="n-body" id="n-body" placeholder="Start writing… Type [[ to link notes, goals, or tasks">${esc(n.body)}</textarea>`}
+    ${bls.length ? `<div class="backlinks-box"><div class="bl-h"><span>Linked references (${bls.length})</span></div><div class="bl-list">${bls.map(r => `<button type="button" class="bl-item" data-bl-kind="${esc(r.kind)}" data-bl-id="${esc(r.id)}">${ic(r.icon)}<span class="ellipsis">${esc(r.title)}</span><span class="muted">${esc(r.sub)}</span></button>`).join('')}</div></div>` : ''}`;
 
   const st = $('#n-saved');
   let deleted = false;
@@ -87,6 +92,15 @@ function drawEditor(n) {
   });
   const back = box.querySelector('[data-back]');
   if (back) back.onclick = () => { persist.cancel(); setUI('noteSel', ''); setUI('notePreview', false); refresh(); };
+  wireWikiLinks(box);
+  box.querySelectorAll('[data-bl-kind]').forEach(b => b.onclick = () => {
+    const { blKind: k, blId: id } = b.dataset;
+    if (k === 'note') { setUI('noteSel', id); setUI('notePreview', false); refresh(); }
+    else if (k === 'journal') { setUI('jDate', id); setUI('jMonth', D.ym(id)); go('journal'); }
+    else if (k === 'task') openTask(byId('tasks', id));
+    else if (k === 'goal') goalDetail(byId('goals', id));
+  });
+  if ($('#n-body')) attachWikiAutocomplete($('#n-body'), { excludeNoteId: n.id, onInsert: dirty });
   box.querySelectorAll('[data-md]').forEach(b => b.onclick = () => {
     const ta = $('#n-body');
     const [a, z] = b.dataset.md.split('|');

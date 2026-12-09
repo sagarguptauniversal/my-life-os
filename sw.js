@@ -11,7 +11,7 @@
    deletes records.
    Bump VERSION after changing app files, icons, or the manifest.
    ============================================================ */
-const VERSION = 'v4';
+const VERSION = 'v5';
 const SHELL = `lifeos-shell-${VERSION}`;
 const LIBS = 'lifeos-libs-v1';
 const SHELL_FILES = [
@@ -27,6 +27,7 @@ const SHELL_FILES = [
   './js/backup.js',
   './js/vault.js',
   './js/applock.js',
+  './js/zk.js',
   './js/sync.js',
   './js/modals.js',
   './js/quick.js',
@@ -42,6 +43,11 @@ const SHELL_FILES = [
   './js/domain/goals.js',
   './js/domain/calendar.js',
   './js/domain/reminders.js',
+  './js/domain/focus.js',
+  './js/domain/nlp.js',
+  './js/domain/csv-import.js',
+  './js/domain/ics.js',
+  './js/domain/backlinks.js',
   './js/views/registry.js',
   './js/views/dashboard.js',
   './js/views/finance.js',
@@ -53,6 +59,7 @@ const SHELL_FILES = [
   './js/views/calendar.js',
   './js/views/records.js',
   './js/views/analytics.js',
+  './js/views/review.js',
   './js/views/settings.js',
   './icons/icon.svg',
   './icons/favicon.svg',

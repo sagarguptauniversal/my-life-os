@@ -39,6 +39,8 @@ export const DEFAULT_SETTINGS = {
   methods: ['UPI', 'Cash', 'Debit card', 'Credit card', 'Net banking', 'Wallet'],
   taskCats: ['Personal', 'Study', 'Work', 'Home', 'Health', 'Errands'],
   noteFolders: ['Personal', 'Study', 'Ideas'],
+  catRules: [],
+  focusLog: [],
   widgets: DEFAULT_WIDGETS.map(id => ({ id, on: true })),
   onboarded: false,
   notified: {},

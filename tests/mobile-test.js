@@ -427,6 +427,24 @@ async function inspectLayout(page) {
     && mobBadges.finance.text === '' && mobBadges.calendar.text === '';
   check(badgesMatch, 'Sidebar badges hide zero counts identically across desktop & mobile (even when collapsed)', JSON.stringify({ deskBadges, mobBadges }));
 
+  // 9. Focus bar fits cleanly on narrow mobile without overlapping FAB
+  await p.evaluate(() => Focus.start({ taskTitle: 'Very long focus task title for mobile test', minutes: 25 }));
+  await sleep(150);
+  const focusMobChecks = [];
+  for (const vp of [{ width: 320, height: 568 }, { width: 390, height: 844 }]) {
+    await p.setViewportSize(vp);
+    await sleep(120);
+    focusMobChecks.push(await p.evaluate(() => {
+      const fb = document.getElementById('focus-bar').getBoundingClientRect();
+      const fab = document.getElementById('fab-btn').getBoundingClientRect();
+      const vw = window.innerWidth;
+      const overlap = fb.right > fab.left + 1 && fb.left < fab.right - 1 && fb.bottom > fab.top + 1 && fb.top < fab.bottom - 1;
+      return { vw, overflow: document.documentElement.scrollWidth - vw, leftOk: fb.left >= 0, rightOk: fb.right <= vw + 1, overlap };
+    }));
+  }
+  await p.evaluate(() => Focus.cancel());
+  check(focusMobChecks.every(x => x.overflow <= 0 && x.leftOk && x.rightOk && !x.overlap), 'Floating Focus bar fits cleanly inside 320px/390px viewports without overlapping FAB', JSON.stringify(focusMobChecks));
+
   check(errs.length === 0, 'No page errors during mobile sweep', errs.join(' | '));
 
   await browser.close();

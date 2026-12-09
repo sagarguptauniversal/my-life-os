@@ -19,15 +19,16 @@ my-life-os/
 │   ├── backup.js           ← password-protected (AES-256-GCM) backup encryption/decryption
 │   ├── vault.js            ← Web Crypto AES-256-GCM / PBKDF2 Vault
 │   ├── applock.js          ← Local App Lock (salted PBKDF2 PIN/passcode)
+│   ├── zk.js               ← Zero-Knowledge mode (AES-256-GCM encrypts all 11 non-Vault stores)
 │   ├── sync.js             ← Supabase sync engine, 3-way merging, TOTP MFA
-│   ├── modals.js           ← reusable create/edit modals
-│   ├── quick.js            ← shared Quick Add actions
+│   ├── modals.js           ← reusable create/edit modals (with split expenses & auto-categorization)
+│   ├── quick.js            ← shared Quick Add actions (including Focus timer)
 │   ├── demo.js             ← demo data generator & default list seeding
 │   ├── pwa.js              ← service worker & install prompt
-│   ├── app.js              ← router, shell, search, keyboard shortcuts, boot()
-│   ├── core/               ← utils.js, icons.js, ui.js
-│   ├── domain/             ← finance.js, tasks.js, habits.js, goals.js, calendar.js, reminders.js
-│   └── views/              ← registry.js + all 11 route views
+│   ├── app.js              ← router, shell, natural-language search/quick add, shortcuts, boot()
+│   ├── core/               ← utils.js, icons.js, ui.js (with [[wiki-link]] rendering)
+│   ├── domain/             ← finance.js, tasks.js, habits.js, goals.js, calendar.js, reminders.js, focus.js, nlp.js, csv-import.js, ics.js, backlinks.js
+│   └── views/              ← registry.js + all 11 route views + review.js (Weekly/Monthly Review Wizard)
 ├── sw.js                   ← service worker (precaches shell, CSS, JS modules, vendor, icons)
 ├── manifest.webmanifest    ← app name, colours, icons
 ├── _headers                ← strict CSP & security headers for Netlify / Cloudflare Pages

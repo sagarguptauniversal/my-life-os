@@ -5,6 +5,7 @@ import { ic } from '../core/icons.js';
 import { openModal, confirmBox, confirmDelete, mkChart, cssv, SERIES, moneyTick, empty, progressBar, ring, ui, setUI, monthNav, wireMonthNav, exportModal, toCSV, excelExport } from '../core/ui.js';
 import { save, removeItem, byId } from '../db.js';
 import { F } from '../domain/finance.js';
+import { openCsvImportModal } from '../domain/csv-import.js';
 import { openTx, openBudget, openDebt, openSavings, openOpeningBalance, availableHint, openContribution, wireTxRows } from '../modals.js';
 import { VIEWS, refresh } from './registry.js';
 
@@ -75,7 +76,7 @@ const FIN = {
       <select class="input sm" id="tx-cat"><option value="">All categories</option>${allCats.map(c => `<option ${f.cat === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
       <select class="input sm" id="tx-method"><option value="">All methods</option>${S.settings.methods.map(c => `<option ${f.method === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
       <select class="input sm" id="tx-sort"><option value="date-desc">Newest first</option><option value="date-asc">Oldest first</option><option value="amt-desc">Largest amount</option><option value="amt-asc">Smallest amount</option></select>
-      <span class="spacer"></span><button class="btn sm" data-exp>${ic('download')} Export</button></div>
+      <span class="spacer"></span><button class="btn sm" data-imp>${ic('upload')} Import CSV</button><button class="btn sm" data-exp>${ic('download')} Export</button></div>
       <div class="card"><div id="tx-sum" class="row" style="padding:12px 16px;border-bottom:1px solid var(--border);gap:20px;font-size:13px"></div><div class="table-wrap" id="tx-table"></div></div>`;
     $('#tx-sort', el).value = f.sort;
     wireMonthNav(el, 'finMonth', refresh);
@@ -94,7 +95,7 @@ const FIN = {
     const draw = () => {
       const l = filtered(), t = F.totals(l);
       $('#tx-sum', el).innerHTML = `<span><span class="muted">${l.length} transactions</span></span><span>Income <b class="money good">${money(t.inc, { dec: true })}</b></span><span>Expenses <b class="money">${money(t.exp, { dec: true })}</b></span><span>Net <b class="money ${t.net < 0 ? 'bad' : ''}">${money(t.net, { sign: true, dec: true })}</b></span>`;
-      $('#tx-table', el).innerHTML = l.length ? `<table class="tbl"><thead><tr><th>Date</th><th>Description</th><th>Category</th><th class="hide-sm">Method</th><th class="r">Amount</th><th></th></tr></thead><tbody>${l.map(tx => `<tr data-tx="${esc(tx.id)}" class="clickable"><td class="num" style="white-space:nowrap">${D.fmt(tx.date)}</td><td><div style="font-weight:520">${esc(tx.desc || '—')}${tx.recur && tx.recur !== 'none' ? ` <span class="pill accent" title="Repeats ${esc(tx.recur)}">${ic('repeat')} ${esc(tx.recur)}</span>` : ''}</div>${tx.note ? `<div class="muted" style="font-size:12px">${esc(tx.note)}</div>` : ''}</td><td><span class="pill ${tx.type === 'income' ? 'good' : ''}">${esc(tx.category)}</span></td><td class="muted hide-sm">${esc(tx.method || '')}</td><td class="r money ${tx.type === 'income' ? 'good' : ''}" style="font-weight:600;white-space:nowrap">${tx.type === 'income' ? '+' : '−'}${money(tx.amount, { dec: true })}</td><td class="acts"><button class="btn ghost icon sm" data-del-tx="${esc(tx.id)}" aria-label="Delete">${ic('trash')}</button></td></tr>`).join('')}</tbody></table>` : empty('search', S.data.tx.length ? 'No matching transactions' : 'No transactions yet', S.data.tx.length ? 'Try a different search or filter.' : 'Add income or an expense to get started.', S.data.tx.length ? '' : '<button class="btn primary sm" data-new>Add transaction</button>');
+      $('#tx-table', el).innerHTML = l.length ? `<table class="tbl"><thead><tr><th>Date</th><th>Description</th><th>Category</th><th class="hide-sm">Method</th><th class="r">Amount</th><th></th></tr></thead><tbody>${l.map(tx => `<tr data-tx="${esc(tx.id)}" class="clickable"><td class="num" style="white-space:nowrap">${D.fmt(tx.date)}</td><td><div style="font-weight:520">${esc(tx.desc || '—')}${tx.recur && tx.recur !== 'none' ? ` <span class="pill accent" title="Repeats ${esc(tx.recur)}">${ic('repeat')} ${esc(tx.recur)}</span>` : ''}${tx.split && tx.splitOwed > 0 ? ` <span class="pill info" title="Shared expense">${ic('split')} ${esc(tx.splitPerson || 'Split')} · ${money(tx.splitOwed)}</span>` : ''}</div>${tx.note ? `<div class="muted" style="font-size:12px">${esc(tx.note)}</div>` : ''}</td><td><span class="pill ${tx.type === 'income' ? 'good' : ''}">${esc(tx.category)}</span></td><td class="muted hide-sm">${esc(tx.method || '')}</td><td class="r money ${tx.type === 'income' ? 'good' : ''}" style="font-weight:600;white-space:nowrap">${tx.type === 'income' ? '+' : '−'}${money(tx.amount, { dec: true })}</td><td class="acts"><button class="btn ghost icon sm" data-del-tx="${esc(tx.id)}" aria-label="Delete">${ic('trash')}</button></td></tr>`).join('')}</tbody></table>` : empty('search', S.data.tx.length ? 'No matching transactions' : 'No transactions yet', S.data.tx.length ? 'Try a different search or filter.' : 'Add income or an expense to get started.', S.data.tx.length ? '' : '<button class="btn primary sm" data-new>Add transaction</button>');
       wireTxRows(el);
       el.querySelectorAll('[data-del-tx]').forEach(b => b.onclick = e => {
         e.stopPropagation();
@@ -108,6 +109,7 @@ const FIN = {
     $('#tx-q', el).oninput = debounce(e => { f.q = e.target.value; upd(); }, 150);
     [['tx-type', 'type'], ['tx-cat', 'cat'], ['tx-method', 'method'], ['tx-sort', 'sort']].forEach(([id, k]) => $('#' + id, el).onchange = e => { f[k] = e.target.value; upd(); });
     $('#tx-period', el).onchange = e => { f.period = e.target.value; setUI('txFilter', f); refresh(); };
+    el.querySelector('[data-imp]').onclick = () => openCsvImportModal(refresh);
     el.querySelector('[data-exp]').onclick = () => exportTransactions(filtered());
     draw();
   },

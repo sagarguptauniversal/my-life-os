@@ -397,6 +397,199 @@ function walkFiles(dir, base = dir) {
     JSON.stringify(tzSync)
   );
 
+  /* ---------- 13. Weekly / Monthly Review Wizard ---------- */
+  await p.goto(APP + '#journal');
+  await p.waitForSelector('[data-review]');
+  await p.click('[data-review]');
+  await p.waitForSelector('#rv-wins');
+  await sleep(220);
+  await p.fill('#rv-wins', 'Shipped 7 major Life OS features');
+  await p.click('[data-rv-note]');
+  await sleep(300);
+  const rvNote = await p.evaluate(() => S.data.notes.some(n => /Review/i.test(n.title) && /Shipped 7 major Life OS features/.test(n.body)));
+  check(rvNote, 'Review Wizard generates digest and saves reflection to Notes');
+
+  /* ---------- 14. Focus Mode & Pomodoro / Deep-Work Timer ---------- */
+  const focusTask = await p.evaluate(() => save('tasks', { title: 'Deep study session', due: D.today(), status: 'Not Started', priority: 'High', subtasks: [] }, { silent: true }));
+  await p.goto(APP + '#tasks');
+  await p.waitForSelector(`[data-tfocus="${focusTask.id}"]`);
+  await p.click(`[data-tfocus="${focusTask.id}"]`);
+  await sleep(220);
+  await p.click('[data-fc-go]');
+  await p.waitForSelector('#focus-bar');
+  const focusVisible = await p.isVisible('#focus-bar .fb-time');
+  await p.evaluate(() => Focus.finish());
+  await sleep(250);
+  const focusLogged = await p.evaluate((id) => {
+    const t = byId('tasks', id);
+    return { barGone: !document.querySelector('#focus-bar'), logLen: (t.focusLog || []).length, mins: (t.focusLog || [])[0]?.minutes };
+  }, focusTask.id);
+  check(focusVisible && focusLogged.barGone && focusLogged.logLen === 1 && focusLogged.mins >= 1, 'Focus timer runs, shows floating bar, and logs focus minutes to task', JSON.stringify(focusLogged));
+
+  /* ---------- 15. Auto-Categorization & CSV Bank Import ---------- */
+  await p.evaluate(async () => {
+    await save('tx', { type: 'expense', amount: 420, category: 'Food', date: D.today(), desc: 'SWIGGY ORDER', method: 'UPI' }, { silent: true });
+    S.settings.catRules = [{ keyword: 'metrocard', category: 'Transport', type: 'expense' }];
+    await saveSettings();
+  });
+  await p.goto(APP + '#finance');
+  await p.click('[data-tab="transactions"]');
+  await p.waitForSelector('[data-imp]');
+  await p.click('[data-imp]');
+  await sleep(220);
+  const todayStr = await p.evaluate(() => D.today());
+  const sampleCsv = [
+    'Date,Description,Amount,Type',
+    `${todayStr},SWIGGY ORDER,420,debit`,
+    `${todayStr},METROCARD RECHARGE,300,debit`,
+    `${todayStr},ACME PAYROLL SALARY,50000,credit`,
+  ].join('\n');
+  await p.evaluate((csv) => {
+    const f = new File([csv], 'statement.csv', { type: 'text/csv' });
+    const dt = new DataTransfer();
+    dt.items.add(f);
+    const inp = document.getElementById('csv-file');
+    inp.files = dt.files;
+    inp.dispatchEvent(new Event('change'));
+  }, sampleCsv);
+  await p.waitForSelector('#csv-preview tbody tr');
+  const csvPreview = await p.evaluate(() => ({
+    summary: document.getElementById('csv-preview')?.textContent || '',
+    rows: document.querySelectorAll('#csv-preview tbody tr').length,
+  }));
+  await p.click('[data-imp-go]');
+  await sleep(300);
+  const csvImported = await p.evaluate(() => ({
+    metro: S.data.tx.find(x => /METROCARD/i.test(x.desc))?.category,
+    salary: S.data.tx.find(x => /PAYROLL/i.test(x.desc))?.category,
+    swiggyCount: S.data.tx.filter(x => x.desc === 'SWIGGY ORDER' && x.amount === 420).length,
+  }));
+  check(
+    csvPreview.rows === 3 && /1 duplicate/i.test(csvPreview.summary) && csvImported.metro === 'Transport' && csvImported.salary === 'Salary' && csvImported.swiggyCount === 1,
+    'CSV import auto-categorizes transactions, honours custom rules, and skips duplicates',
+    JSON.stringify({ csvPreview, csvImported })
+  );
+
+  /* ---------- 16. Natural-Language Quick Add ---------- */
+  await p.fill('#gsearch', 'spent 350 starbucks coffee');
+  await p.dispatchEvent('#gsearch', 'input');
+  await p.waitForSelector('#gresults [data-nlp="save"]');
+  await p.press('#gsearch', 'Enter');
+  await sleep(250);
+  await p.fill('#gsearch', 'todo: Book dentist tomorrow 5pm #health !high');
+  await p.dispatchEvent('#gsearch', 'input');
+  await p.waitForSelector('#gresults [data-nlp="save"]');
+  await p.press('#gsearch', 'Enter');
+  await sleep(250);
+  const nlpSaved = await p.evaluate(() => ({
+    txOk: S.data.tx.some(x => x.amount === 350 && /starbucks/i.test(x.desc) && x.category === 'Food'),
+    taskOk: S.data.tasks.some(x => /Book dentist/i.test(x.title) && x.time === '17:00' && x.priority === 'High' && (x.tags || []).includes('health')),
+  }));
+  check(nlpSaved.txOk && nlpSaved.taskOk, 'Natural-language search box parses and saves transactions & tasks', JSON.stringify(nlpSaved));
+
+  /* ---------- 17. Wiki-style [[Backlinks]] ---------- */
+  const wikiIds = await p.evaluate(async () => {
+    const a = await save('notes', { title: 'Atlas Architecture', body: 'Core notes here.', folder: '', tags: [] }, { silent: true });
+    const b = await save('notes', { title: 'Meeting Notes', body: 'Discussed [[Atlas Architecture]] today.', folder: '', tags: [] }, { silent: true });
+    return { a: a.id, b: b.id };
+  });
+  await p.goto(APP + '#notes');
+  await p.waitForSelector(`[data-note="${wikiIds.a}"]`);
+  await p.click(`[data-note="${wikiIds.a}"]`);
+  await p.waitForSelector('.backlinks-box');
+  const blText = await p.textContent('.backlinks-box');
+  await p.click(`[data-note="${wikiIds.b}"]`);
+  await p.click('[data-pv="1"]');
+  await p.waitForSelector('.wiki-link');
+  await p.click('.wiki-link');
+  await sleep(150);
+  const navigatedTitle = await p.inputValue('#n-title');
+  check(/Meeting Notes/.test(blText) && navigatedTitle === 'Atlas Architecture', 'Wiki [[backlinks]] panel lists referencing notes and clickable [[link]] navigates', JSON.stringify({ blText, navigatedTitle }));
+
+  /* ---------- 18. ICS Calendar Export & Split Expenses ---------- */
+  await p.goto(APP + '#calendar');
+  await p.waitForSelector('[data-ics]');
+  await p.evaluate(async () => {
+    await save('events', { title: 'Team Sync', date: D.today(), time: '10:30', allDay: false, recur: 'weekly' }, { silent: true });
+  });
+  const icsDlPromise = p.waitForEvent('download');
+  await p.click('[data-ics]');
+  const icsDl = await icsDlPromise;
+  const icsText = fs.readFileSync(await icsDl.path(), 'utf8');
+  check(
+    icsDl.suggestedFilename().endsWith('.ics') && /BEGIN:VCALENDAR/.test(icsText) && /SUMMARY:Team Sync/.test(icsText) && /RRULE:FREQ=WEEKLY/.test(icsText),
+    'Calendar exports RFC 5545 .ics file with events and RRULE recurrences'
+  );
+
+  await p.goto(APP + '#finance');
+  await p.click('[data-tab="transactions"]');
+  await p.evaluate(() => openTx());
+  await sleep(220);
+  await p.fill('.modal [name="amount"]', '1200');
+  await p.selectOption('.modal [name="category"]', 'Food');
+  await p.fill('.modal [name="desc"]', 'Group dinner');
+  await p.check('.modal [name="split"]');
+  await p.fill('.modal [name="splitPerson"]', 'Rahul');
+  await p.click('.modal .modal-f .btn.primary');
+  await sleep(250);
+  const splitRes = await p.evaluate(() => {
+    const tx = S.data.tx.find(x => x.desc === 'Group dinner');
+    const debt = tx && S.data.debts.find(d => d.txId === tx.id);
+    return { splitOwed: tx?.splitOwed, debtAmt: debt?.amount, debtPerson: debt?.person, debtDir: debt?.direction };
+  });
+  await p.selectOption('#tx-period', 'month');
+  await sleep(150);
+  check(
+    splitRes.splitOwed === 600 && splitRes.debtAmt === 600 && splitRes.debtPerson === 'Rahul' && splitRes.debtDir === 'owed' && await p.isVisible('.pill:has-text("Rahul")'),
+    'Split expense auto-creates linked Money Owed debt and shows Split pill in Finance',
+    JSON.stringify(splitRes)
+  );
+
+  /* ---------- 19. Zero-Knowledge Encryption Mode (Beyond Vault) ---------- */
+  await p.goto(APP + '#prefs');
+  await p.waitForSelector('[data-zk-on]');
+  await p.click('[data-zk-on]');
+  await sleep(220);
+  await p.fill('#zk-new', 'StrongZeroKnow#2026');
+  await p.fill('#zk-rep', 'StrongZeroKnow#2026');
+  await p.click('[data-zk-go]');
+  await p.waitForSelector('[data-zk-locknow]', { timeout: 15000 });
+  const idbCipher = await p.evaluate(async () => {
+    const txs = await DB.all('tx');
+    const notes = await DB.all('notes');
+    return {
+      txSealed: txs.length > 0 && txs.every(r => r._zk === 1 && r.iv && r.ct && !r.desc && !r.amount),
+      noteSealed: notes.length > 0 && notes.every(r => r._zk === 1 && r.iv && r.ct && !r.title && !r.body),
+      hdrPresent: !!(await DB.all('meta')).find(m => m.id === 'zk_header'),
+    };
+  });
+  check(idbCipher.txSealed && idbCipher.noteSealed && idbCipher.hdrPresent, 'Zero-Knowledge seals all records at rest in IndexedDB without plaintext', JSON.stringify(idbCipher));
+
+  // Lock, reject wrong passphrase, then unlock with correct passphrase
+  await p.click('[data-zk-locknow]');
+  await p.waitForSelector('#zk-overlay');
+  const clearedMem = await p.evaluate(() => S.data.tx.length === 0 && S.data.notes.length === 0 && document.getElementById('app').hasAttribute('inert'));
+  await p.fill('#zk-pw', 'WrongPass123');
+  await p.click('#zk-form button[type="submit"]');
+  await p.waitForSelector('#zk-err:not([hidden])');
+  await p.fill('#zk-pw', 'StrongZeroKnow#2026');
+  await p.click('#zk-form button[type="submit"]');
+  await p.waitForSelector('#zk-overlay', { state: 'detached', timeout: 15000 });
+  const unlockedOk = await p.evaluate(() => !document.getElementById('zk-overlay') && S.data.tx.length > 0 && S.data.notes.length > 0);
+  check(clearedMem && unlockedOk, 'Zero-Knowledge locks memory, rejects wrong passphrase, and decrypts cleanly on unlock', JSON.stringify({ clearedMem, unlockedOk }));
+
+  // Turn off Zero-Knowledge and verify plaintext restored
+  await p.click('[data-zk-off]');
+  await sleep(220);
+  await p.fill('#zk-old', 'StrongZeroKnow#2026');
+  await p.click('[data-zk-go]');
+  await p.waitForSelector('[data-zk-on]', { timeout: 15000 });
+  const zkDisabled = await p.evaluate(async () => {
+    const txs = await DB.all('tx');
+    return !ZK.enabled() && txs.some(r => !r._zk && r.desc);
+  });
+  check(zkDisabled, 'Disabling Zero-Knowledge cleanly restores plaintext IndexedDB records');
+
   check(errs.length === 0, 'No page errors', errs.join(' | '));
   await b.close();
   console.log(`\n${R.filter(Boolean).length}/${R.length} passed`);

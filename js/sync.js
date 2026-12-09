@@ -25,6 +25,8 @@ const hooks = {
   applyTheme: null,
   applyShell: null,
   clearFmtCache: null,
+  sealRecord: null,
+  unsealRecord: null,
 };
 
 export function registerSyncHooks(h) {
@@ -121,6 +123,7 @@ export function mergeConflict(store, base, local, remote, localTs, remoteTs) {
     merged.log = mergeMapCounts(base && base.log, local.log, remote.log, remoteNewer);
   } else if (store === 'tasks') {
     merged.subtasks = mergeArrayById(base && base.subtasks, local.subtasks || [], remote.subtasks || [], remoteNewer);
+    if (local.focusLog || remote.focusLog) merged.focusLog = mergeArrayById(base && base.focusLog, local.focusLog || [], remote.focusLog || [], remoteNewer);
   } else if (store === 'goals') {
     merged.milestones = mergeArrayById(base && base.milestones, local.milestones || [], remote.milestones || [], remoteNewer);
     merged.updates = mergeArrayById(base && base.updates, local.updates || [], remote.updates || [], remoteNewer);
@@ -243,6 +246,7 @@ export const Sync = {
     const es = [];
     STORES.forEach(s => { if (s !== 'meta') S.data[s].forEach(r => es.push(Sync.entry(s, r.id, 'put'))); });
     es.push(Sync.entry('meta', 'settings', 'put'));
+    if ((S.data.meta || []).some(m => m && m.id === 'zk_header')) es.push(Sync.entry('meta', 'zk_header', 'put'));
     await DB.putMany('outbox', es);
   },
   clearOutbox(entries) {
@@ -262,12 +266,14 @@ export const Sync = {
   },
 
   /* ---------- local <-> cloud shapes ---------- */
-  localRecord(store, id) { return store === 'meta' ? (id === 'settings' ? Sync.settingsPayload() : null) : byId(store, id); },
-  toCloud(store, rec) {
+  localRecord(store, id) { return store === 'meta' ? (id === 'settings' ? Sync.settingsPayload() : (S.data.meta || []).find(m => m && m.id === id) || null) : byId(store, id); },
+  async toCloud(store, rec) {
+    let out = rec;
     if (store === 'lists' && !Sync.cfg().demo && (rec.items || []).some(i => i && i.demo)) {
-      return { ...rec, items: rec.items.filter(i => !(i && i.demo)) };
+      out = { ...rec, items: rec.items.filter(i => !(i && i.demo)) };
     }
-    return rec;
+    if (hooks.sealRecord) out = await hooks.sealRecord(store, out);
+    return out;
   },
   async q(builder) {
     const res = await builder;
@@ -296,7 +302,7 @@ export const Sync = {
       } else {
         const rec = Sync.localRecord(e.store, e.id);
         if (!rec || (rec.demo && !c.demo)) { skipped.push(e); continue; }
-        rows.push({ user_id: uid, store: e.store, id: String(e.id), data: Sync.toCloud(e.store, rec), updated_at: Math.round(Number(rec.updatedAt) || 0), deleted: false });
+        rows.push({ user_id: uid, store: e.store, id: String(e.id), data: await Sync.toCloud(e.store, rec), updated_at: Math.round(Number(rec.updatedAt) || 0), deleted: false });
       }
       sent.push(e);
     }
@@ -381,15 +387,34 @@ export const Sync = {
         if (r.id === 'settings' && ts > (Number(S.settings.updatedAt) || 0)) {
           settingsRow = r;
           if (p) drop.push(p);
+        } else if (r.id === 'zk_header' && !r.deleted && r.data) {
+          const curHdr = (S.data.meta || []).find(m => m && m.id === 'zk_header');
+          if (!curHdr || ts > (Number(curHdr.updatedAt) || 0)) {
+            const nextHdr = Object.assign({}, r.data, { id: 'zk_header', updatedAt: ts });
+            const mi = S.data.meta.findIndex(m => m && m.id === 'zk_header');
+            if (mi >= 0) S.data.meta[mi] = nextHdr; else S.data.meta.push(nextHdr);
+            (puts.meta = puts.meta || []).push(nextHdr);
+            changed = true;
+          }
+          if (p) drop.push(p);
         }
         continue;
+      }
+      let remotePayload = r.data;
+      if (!r.deleted && remotePayload && remotePayload._zk === 1 && hooks.unsealRecord) {
+        try {
+          remotePayload = await hooks.unsealRecord(r.store, remotePayload);
+        } catch {
+          // If locked or different key, skip overwriting unlocked/plaintext merge
+          continue;
+        }
       }
       const local = byId(r.store, r.id);
       const localTs = local ? (Number(local.updatedAt) || 0) : (p && p.op === 'del' ? p.ts : -1);
 
       // Concurrent offline edit merge for array/map collections when a pending local 'put' overlaps a remote 'put'
       if (!r.deleted && local && p && p.op === 'put' && MERGE_STORES.has(r.store)) {
-        const remoteData = Object.assign({}, r.data, { id: r.id, updatedAt: ts });
+        const remoteData = Object.assign({}, remotePayload, { id: r.id, updatedAt: ts });
         if (r.store === 'lists' && demoOff && Array.isArray(local.items)) {
           const demo = local.items.filter(i => i && i.demo);
           if (demo.length) remoteData.items = [...(remoteData.items || []).filter(i => !(i && i.demo)), ...demo];
@@ -429,7 +454,7 @@ export const Sync = {
           changed = true;
         }
       } else {
-        const data = Object.assign({}, r.data, { id: r.id, updatedAt: ts });
+        const data = Object.assign({}, remotePayload, { id: r.id, updatedAt: ts });
         if (r.store === 'lists' && demoOff && local && Array.isArray(local.items)) {
           const demo = local.items.filter(i => i && i.demo);
           if (demo.length) data.items = [...(data.items || []).filter(i => !(i && i.demo)), ...demo];
@@ -444,8 +469,9 @@ export const Sync = {
     const writes = [];
     if (settingsRow) { Sync.applySettings(settingsRow); writes.push(DB.put('meta', S.settings)); changed = true; }
     for (const s in puts) {
-      writes.push(DB.putMany(s, puts[s]));
-      puts[s].forEach(rec => setSnapshot(s, rec));
+      const diskRows = hooks.sealRecord && s !== 'meta' ? await Promise.all(puts[s].map(rec => hooks.sealRecord(s, rec))) : puts[s];
+      writes.push(DB.putMany(s, diskRows));
+      if (s !== 'meta') puts[s].forEach(rec => setSnapshot(s, rec));
     }
     for (const s in dels) {
       writes.push(DB.delMany(s, dels[s]));

@@ -12,6 +12,7 @@ import { exportTransactions } from './finance.js';
 import { Vault } from '../vault.js';
 import { buildBackupPayload, encryptBackup, decryptBackup, isEncryptedBackup } from '../backup.js';
 import { AppLock } from '../applock.js';
+import { ZK } from '../zk.js';
 import { Sync } from '../sync.js';
 import { PWA } from '../pwa.js';
 import { hasDemo, loadDemo, removeDemo, ensureDefaultLists } from '../demo.js';
@@ -294,6 +295,63 @@ function openSetAppLock(isChange = false) {
   });
 }
 
+function openZKModal(mode = 'setup') {
+  const title = mode === 'setup' ? 'Enable Zero-Knowledge Encryption' : mode === 'change' ? 'Change Encryption Passphrase' : 'Turn Off Zero-Knowledge Encryption';
+  openModal({
+    title,
+    size: 'sm',
+    body: `<form id="zk-set-f" class="stack" style="gap:12px" novalidate>
+      <p class="muted" style="font-size:13px">${mode === 'setup' ? 'All transactions, tasks, habits, goals, notes, journal, calendar events, and lists will be encrypted locally with AES-256-GCM. If you forget this passphrase, data cannot be recovered.' : mode === 'change' ? 'Re-encrypts every record with a new passphrase.' : 'Enter your current passphrase to decrypt and store all records in plaintext IndexedDB.'}</p>
+      ${mode !== 'setup' ? `<div class="field"><label for="zk-old">Current passphrase</label><input class="input" id="zk-old" type="password" autocomplete="current-password"></div>` : ''}
+      ${mode !== 'disable' ? `<div class="field"><label for="zk-new">${mode === 'change' ? 'New passphrase' : 'Passphrase'} (10+ chars)</label><input class="input" id="zk-new" type="password" autocomplete="new-password"><div class="vt-meter"><i id="zk-m"></i></div><div class="hint" id="zk-mh"></div></div>
+      <div class="field"><label for="zk-rep">Repeat passphrase</label><input class="input" id="zk-rep" type="password" autocomplete="new-password"></div>` : ''}
+      <div class="errmsg" id="zk-set-err" hidden></div><button type="submit" hidden></button>
+    </form>`,
+    footer: `<button class="btn" data-close>Cancel</button><button class="btn ${mode === 'disable' ? 'danger' : 'primary'}" data-zk-go>${ic(mode === 'disable' ? 'unlock' : 'shield')} ${mode === 'setup' ? 'Encrypt workspace' : mode === 'change' ? 'Update passphrase' : 'Turn off encryption'}</button>`,
+    onMount: (el, m) => {
+      const err = $('#zk-set-err', el), btn = el.querySelector('[data-zk-go]');
+      const npw = $('#zk-new', el);
+      if (npw) npw.oninput = () => {
+        const r = Vault.rate(npw.value);
+        $('#zk-m', el).style.width = `${r.pct}%`;
+        $('#zk-m', el).style.background = `var(--${r.lvl === 'good' ? 'good' : r.lvl === 'warn' ? 'warn' : 'bad'})`;
+        $('#zk-mh', el).textContent = npw.value ? `${r.label}${r.hint ? ' — ' + r.hint : ''}` : '';
+        $('#zk-mh', el).className = `hint ${r.lvl}`;
+      };
+      const run = async () => {
+        err.hidden = true;
+        const fail = t => { err.textContent = t; err.hidden = false; };
+        if (mode === 'setup' || mode === 'change') {
+          const a = npw.value, b = $('#zk-rep', el).value;
+          const p = Vault.problem(a);
+          if (p) return fail(p);
+          if (a !== b) return fail("The two passphrases don't match.");
+        }
+        btn.disabled = true;
+        try {
+          if (mode === 'setup') {
+            await ZK.setup(npw.value);
+            toast('Zero-Knowledge encryption enabled — all stores encrypted', 'good');
+          } else if (mode === 'change') {
+            await ZK.changePassphrase($('#zk-old', el).value, npw.value);
+            toast('Zero-Knowledge passphrase updated', 'good');
+          } else {
+            await ZK.disable($('#zk-old', el).value);
+            toast('Zero-Knowledge encryption turned off', 'info');
+          }
+          m.close();
+          refresh();
+        } catch (x) {
+          fail(x.bad ? 'Incorrect passphrase.' : (x.message || 'Could not complete operation.'));
+          btn.disabled = false;
+        }
+      };
+      btn.onclick = run;
+      el.querySelector('#zk-set-f').onsubmit = e => { e.preventDefault(); run(); };
+    },
+  });
+}
+
 VIEWS.prefs = {
   title: 'Settings',
   icon: 'sliders',
@@ -304,6 +362,8 @@ VIEWS.prefs = {
     const catBlock = (key, label) => `<div class="field"><label>${label}</label><div class="cat-chips">${s[key].map((c, i) => `<span class="cat-chip">${esc(c)}<button data-rmcat="${key}:${i}" aria-label="Remove ${esc(c)}">${ic('x')}</button></span>`).join('')}</div><form class="row nowrap" data-addcat="${key}" style="margin-top:6px;max-width:360px"><input class="input sm" placeholder="Add ${label.toLowerCase().replace(/s$/, '')}"><button class="btn sm">Add</button></form></div>`;
     const notif = !('Notification' in window) ? 'unsupported' : Notification.permission;
     const alOn = AppLock.enabled();
+    const zkOn = ZK.enabled();
+    const allCatOpts = [...new Set([...s.expenseCats, ...s.incomeCats])];
     const daysSinceBk = s.lastBackup ? Math.floor((nowMs() - s.lastBackup) / 864e5) : null;
     const tzs = listTimezones();
     const curTz = s.timezone || 'auto';
@@ -316,11 +376,25 @@ VIEWS.prefs = {
         <div class="set-sec"><div><h3>Local App Lock</h3><p>Protect this browser session with a PIN / passcode.</p></div><div class="stack" style="gap:12px;max-width:560px">
           <div class="row"><span class="pill ${alOn ? 'good' : ''}"><span class="dot"></span>${alOn ? 'App Lock enabled' : 'App Lock off'}</span>${alOn ? `<button class="btn sm" data-al-locknow>${ic('lock')} Lock now</button><button class="btn sm" data-al-chg>Change PIN</button><button class="btn sm danger" data-al-off>Turn off</button>` : `<button class="btn sm primary" data-al-on>${ic('lock')} Set PIN / passcode</button>`}</div>
           ${alOn ? `<div class="field" style="max-width:260px"><label for="al-timeout">Auto-lock timeout</label><select class="input sm" id="al-timeout">${[[0, 'Only on reload / manual lock'], [1, '1 minute'], [5, '5 minutes'], [15, '15 minutes']].map(([v, l]) => `<option value="${v}" ${AppLock.timeout() === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>` : ''}
-          <p class="muted" style="font-size:12.5px">App Lock prevents casual access to the app UI when your browser is left open. Non-Vault IndexedDB data stays unencrypted on disk; keep passwords and private secrets in the <b>Vault</b>.</p>
+          <p class="muted" style="font-size:12.5px">App Lock prevents casual access to the app UI when your browser is left open. To encrypt all records at rest in IndexedDB and Supabase, enable Zero-Knowledge Encryption below.</p>
+        </div></div>
+        <div class="set-sec" id="zk-sec"><div><h3>Zero-Knowledge Encryption</h3><p>Encrypt all non-Vault stores locally before writing to IndexedDB or syncing.</p></div><div class="stack" style="gap:12px;max-width:560px">
+          <div class="row"><span class="pill ${zkOn ? 'good' : ''}"><span class="dot"></span>${zkOn ? 'Zero-Knowledge Active' : 'Zero-Knowledge Off'}</span>${zkOn ? `<button class="btn sm" data-zk-locknow>${ic('lock')} Lock workspace</button><button class="btn sm" data-zk-chg>Change passphrase</button><button class="btn sm danger" data-zk-off>Turn off</button>` : `<button class="btn sm primary" data-zk-on ${ZK.supported() ? '' : 'disabled'}>${ic('shield')} Enable Zero-Knowledge</button>`}</div>
+          <p class="muted" style="font-size:12.5px">Protects Transactions, Budgets, Debts, Savings, Tasks, Habits, Goals, Notes, Journal, Events, and Lists with AES-256-GCM (PBKDF2 600,000 rounds). The encrypted Vault continues using its own master password.</p>
         </div></div>
         <div class="set-sec"><div><h3>Regional</h3><p>Currency, dates, calendar and time zone.</p></div><div class="stack" style="gap:10px;max-width:600px"><div class="frow"><div class="field"><label for="s-cur">Currency</label><select class="input" id="s-cur">${Object.entries(CURRENCIES).map(([c, [sym]]) => `<option value="${c}" ${c === s.currency ? 'selected' : ''}>${c} (${sym})</option>`).join('')}</select></div><div class="field"><label for="s-df">Date format</label><select class="input" id="s-df">${['DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD', 'D MMM YYYY'].map(f => `<option ${f === s.dateFormat ? 'selected' : ''}>${f}</option>`).join('')}</select></div><div class="field"><label for="s-ws">First day of week</label><select class="input" id="s-ws">${[[1, 'Monday'], [0, 'Sunday'], [6, 'Saturday']].map(([v, l]) => `<option value="${v}" ${+s.weekStart === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div><div class="field" style="max-width:340px"><label for="s-tz">Time zone (synced across devices)</label><select class="input" id="s-tz"><option value="auto" ${curTz === 'auto' ? 'selected' : ''}>Auto (device time zone)</option>${tzs.map(z => `<option value="${esc(z)}" ${curTz === z ? 'selected' : ''}>${esc(z)}</option>`).join('')}</select><div class="hint">${offSec ? `Server clock offset calibrated (${offSec > 0 ? '+' : ''}${offSec}s vs device clock).` : 'Record sync timestamps always use UTC; pick a fixed time zone here if your devices use different system time zones.'}</div></div></div></div>
         <div class="set-sec"><div><h3>Opening balance</h3><p>The money you had when you started using My Life OS.</p></div><div class="row"><div style="flex:1;min-width:min(200px, 100%)">${F.opening() ? `<b>${money(F.opening())}</b> <span class="muted">as of ${esc(D.fmt(s.openingDate))}</span>` : '<span class="muted">Not set. Your balance counts only the transactions you add.</span>'}</div><button class="btn" data-opening>${F.opening() ? 'Edit' : 'Set opening balance'}</button></div></div>
-        <div class="set-sec"><div><h3>Categories</h3><p>Removing a category keeps existing records unchanged.</p></div><div class="stack" style="gap:18px">${catBlock('expenseCats', 'Expense categories')}${catBlock('incomeCats', 'Income categories')}${catBlock('methods', 'Payment methods')}${catBlock('taskCats', 'Task categories')}${catBlock('noteFolders', 'Note folders')}</div></div>
+        <div class="set-sec"><div><h3>Categories &amp; rules</h3><p>Removing a category keeps existing records unchanged.</p></div><div class="stack" style="gap:18px">${catBlock('expenseCats', 'Expense categories')}${catBlock('incomeCats', 'Income categories')}${catBlock('methods', 'Payment methods')}${catBlock('taskCats', 'Task categories')}${catBlock('noteFolders', 'Note folders')}
+          <div class="field"><label>Auto-categorization rules (CSV import &amp; quick add)</label>
+            <div class="cat-chips">${(s.catRules || []).length ? (s.catRules || []).map((r, i) => `<span class="cat-chip">${esc(r.keyword)} → ${esc(r.category)} (${esc(r.type || 'expense')})<button type="button" data-rmrule="${i}" aria-label="Remove rule">${ic('x')}</button></span>`).join('') : '<span class="muted" style="font-size:12.5px">Built-in rules are active (swiggy, uber, netflix, salary, etc.). Add custom keywords below.</span>'}</div>
+            <form class="row" data-addrule style="margin-top:8px;gap:6px;max-width:520px">
+              <input class="input sm" id="rule-kw" placeholder="Keyword (e.g. metro)" style="flex:1 1 150px">
+              <select class="input sm" id="rule-cat" style="flex:1 1 130px">${allCatOpts.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}</select>
+              <select class="input sm" id="rule-type" style="width:110px"><option value="expense">Expense</option><option value="income">Income</option></select>
+              <button class="btn sm">Add rule</button>
+            </form>
+          </div>
+        </div></div>
         <div class="set-sec"><div><h3>Dashboard</h3><p>Choose and order widgets.</p></div><div><button class="btn" data-cust>${ic('sliders')} Customize dashboard</button></div></div>
         <div class="set-sec"><div><h3>Reminders</h3><p>How task and event reminders work.</p></div><div class="stack" style="max-width:560px"><p style="font-size:13.5px">Reminders appear as in-app alerts and in the bell menu <b>while My Life OS is open in a browser tab</b>. There is no server, so nothing can notify you when the app is closed.</p><div class="row"><span class="pill ${notif === 'granted' ? 'good' : notif === 'denied' ? 'bad' : ''}">Browser notifications: ${notif === 'granted' ? 'On' : notif === 'denied' ? 'Blocked' : notif === 'unsupported' ? 'Not available here' : 'Off'}</span>${notif === 'default' ? '<button class="btn sm" data-notif>Turn on browser notifications</button>' : ''}</div>${notif === 'denied' || notif === 'unsupported' ? '<p class="muted" style="font-size:12.5px">This view doesn\'t allow system notifications. In-app reminders still work.</p>' : ''}</div></div>
         <div class="set-sec" id="pwa-sec"><div><h3>Install app</h3><p>Add My Life OS to your home screen or desktop. It opens in its own window and works offline.</p></div><div class="stack" id="pwa-body" style="gap:12px"></div></div>
@@ -345,6 +419,24 @@ VIEWS.prefs = {
     $('#s-tz', el).onchange = async e => { await set('timezone', e.target.value); refresh(); toast('Time zone updated'); };
     el.querySelectorAll('[data-rmcat]').forEach(b => b.onclick = async () => { const [k, i] = b.dataset.rmcat.split(':'); if (s[k].length <= 1) return toast('Keep at least one.', 'warn'); s[k].splice(+i, 1); await saveSettings(); refresh(); });
     el.querySelectorAll('[data-addcat]').forEach(f => f.onsubmit = async e => { e.preventDefault(); const v = f.querySelector('input').value.trim(); const k = f.dataset.addcat; if (!v) return; if (s[k].some(x => x.toLowerCase() === v.toLowerCase())) return toast('That already exists.', 'warn'); s[k].push(v); await saveSettings(); refresh(); });
+    el.querySelectorAll('[data-rmrule]').forEach(b => b.onclick = async () => {
+      s.catRules = (s.catRules || []).filter((_, i) => i !== +b.dataset.rmrule);
+      await saveSettings();
+      refresh();
+    });
+    const addRuleForm = el.querySelector('[data-addrule]');
+    if (addRuleForm) addRuleForm.onsubmit = async e => {
+      e.preventDefault();
+      const kw = $('#rule-kw', addRuleForm).value.trim().toLowerCase();
+      if (!kw) return;
+      const category = $('#rule-cat', addRuleForm).value;
+      const type = $('#rule-type', addRuleForm).value;
+      s.catRules = (s.catRules || []).filter(r => r.keyword.toLowerCase() !== kw || r.type !== type);
+      s.catRules.push({ keyword: kw, category, type });
+      await saveSettings();
+      toast('Rule added');
+      refresh();
+    };
     el.querySelector('[data-cust]').onclick = customizeDashboard;
 
     // App Lock controls
@@ -380,6 +472,11 @@ VIEWS.prefs = {
     };
     const alTo = $('#al-timeout', el);
     if (alTo) alTo.onchange = e => { AppLock.setTimeoutMin(+e.target.value); toast('Auto-lock timeout updated'); };
+
+    const zkOnBtn = el.querySelector('[data-zk-on]'); if (zkOnBtn) zkOnBtn.onclick = () => openZKModal('setup');
+    const zkChgBtn = el.querySelector('[data-zk-chg]'); if (zkChgBtn) zkChgBtn.onclick = () => openZKModal('change');
+    const zkOffBtn = el.querySelector('[data-zk-off]'); if (zkOffBtn) zkOffBtn.onclick = () => openZKModal('disable');
+    const zkLockBtn = el.querySelector('[data-zk-locknow]'); if (zkLockBtn) zkLockBtn.onclick = () => ZK.lock('Workspace encrypted & locked');
 
     const nb = el.querySelector('[data-notif]');
     if (nb) nb.onclick = async () => { try { const p = await Notification.requestPermission(); toast(p === 'granted' ? 'Browser notifications on' : 'Notifications were not allowed', p === 'granted' ? 'good' : 'warn'); } catch { toast('Notifications are not available here', 'warn'); } refresh(); };

@@ -19,7 +19,7 @@ export const LIST_KINDS = {
 };
 
 export async function ensureDefaultLists() {
-  if (S.data.lists.length || lsGet('listsSeeded', false)) return;
+  if (S.data.lists.some(l => l.kind !== '_study') || lsGet('listsSeeded', false)) return;
   const kinds = ['contacts', 'shopping', 'wishlist', 'subscriptions', 'dates', 'documents', 'ideas'];
   for (const [i, k] of kinds.entries()) await save('lists', { name: LIST_KINDS[k].label, kind: k, items: [], order: i }, { silent: true });
   lsSet('listsSeeded', true);
@@ -142,6 +142,48 @@ export async function loadDemo() {
   add('dates', [{ title: "Mom's birthday", date: (+t0.slice(0, 4) - 30) + D.add(t0, 5).slice(4), type: 'Birthday', yearly: true }, { title: 'Parents anniversary', date: '2000-02-14', type: 'Anniversary', yearly: true }]);
   add('documents', [{ name: 'Passport', type: 'ID', location: 'Blue folder, top shelf', expiry: D.addMonths(t0, 30) }, { name: 'SSC & HSC marksheets', type: 'Academic', location: 'DigiLocker + original in file' }]);
   add('ideas', [{ title: 'Start a tech blog', status: 'Exploring', note: 'Write about what I learn each week.' }, { title: 'Trip to Gokarna after exams', status: 'Planned' }]);
+  const mkStudy = (bucket, items) => {
+    const id = `study_${bucket}`;
+    let rec = S.data.lists.find(l => l.id === id);
+    if (!rec) { rec = { id, name: `Study: ${bucket}`, kind: '_study', items: [], order: 999, createdAt: Date.now(), updatedAt: Date.now() }; S.data.lists.push(rec); }
+    items.forEach(it => rec.items.push({ id: uid(), createdAt: Date.now(), updatedAt: Date.now(), demo: true, ...it }));
+  };
+  const s1Id = uid(), s2Id = uid();
+  mkStudy('subjects', [
+    { id: s1Id, name: 'DSA & Algorithms', code: 'CS201', targetDate: D.add(t0, 24), weeklyHoursTarget: 10, color: PALETTE[0] },
+    { id: s2Id, name: 'Operating Systems', code: 'CS302', targetDate: D.add(t0, 12), weeklyHoursTarget: 8, color: PALETTE[1] },
+  ]);
+  const t1Id = uid(), t2Id = uid();
+  mkStudy('topics', [
+    { id: t1Id, subjectId: s1Id, name: 'Dynamic Programming on Trees', difficulty: 3, status: 'learning', lastReviewed: D.add(t0, -9), intervalDays: 3, reviewCount: 2, scheduledDate: D.add(t0, 1) },
+    { subjectId: s1Id, name: 'Graph Shortest Paths (Dijkstra)', difficulty: 2, status: 'mastered', lastReviewed: D.add(t0, -2), intervalDays: 7, reviewCount: 3 },
+    { id: t2Id, subjectId: s2Id, name: 'Deadlocks & Banker Algorithm', difficulty: 3, status: 'learning', lastReviewed: D.add(t0, -6), intervalDays: 2, reviewCount: 1, scheduledDate: t0 },
+    { subjectId: s2Id, name: 'Virtual Memory & Page Replacement', difficulty: 2, status: 'learning', lastReviewed: D.add(t0, -4), intervalDays: 3, reviewCount: 2, scheduledDate: D.add(t0, 2) },
+  ]);
+  mkStudy('cards', [
+    { subjectId: s2Id, front: 'What are the 4 Coffman conditions for deadlock?', back: 'Mutual exclusion, Hold and wait, No preemption, Circular wait.', ease: 2.5, interval: 1, reps: 1, lapses: 0, due: t0 },
+    { subjectId: s1Id, front: 'What is the time complexity of Dijkstra with a binary heap?', back: 'O((V + E) log V) using priority queue.', ease: 2.5, interval: 2, reps: 1, lapses: 0, due: t0 },
+  ]);
+  mkStudy('mistakes', [
+    { kind: 'mistake', subjectId: s1Id, topicId: t1Id, title: 'Missed negative weight cycle guard in shortest path', cause: 'Edge case', severity: 'High', lesson: 'Use Bellman-Ford instead of Dijkstra whenever edges can be negative.', date: D.add(t0, -3), resolved: false },
+    { kind: 'debug', subjectId: s2Id, topicId: t2Id, title: 'Fork child shared buffer race condition', cause: 'Concept gap', severity: 'Medium', symptom: 'Intermittent corrupted output after wait()', fix: 'Flushed stdout before fork() and guarded critical section with mutex.', prevention: 'Always flush buffered streams before fork.', date: D.add(t0, -1), resolved: true, resolvedAt: Date.now() },
+  ]);
+  mkStudy('problems', [
+    { subjectId: s1Id, topicId: t1Id, title: 'House Robber III', platform: 'LeetCode', difficulty: 'Medium', status: 'Solved', minutes: 28, pattern: 'Tree DP', date: D.add(t0, -2) },
+    { subjectId: s1Id, title: 'Network Delay Time', platform: 'LeetCode', difficulty: 'Medium', status: 'Revisit', minutes: 35, pattern: 'Dijkstra', date: D.add(t0, -1) },
+  ]);
+  mkStudy('sessions', [
+    { date: D.add(t0, -2), at: Date.now() - 2 * 864e5, hour: 9, subjectId: s1Id, topicId: t1Id, experimentTag: '50m Deep Block', predictedMin: 45, predictedConf: 4, actualMin: 52, actualScore: 5, distractions: 0, notes: 'Clean morning session' },
+    { date: D.add(t0, -1), at: Date.now() - 864e5, hour: 21, subjectId: s2Id, topicId: t2Id, experimentTag: '25m Pomodoro', predictedMin: 25, predictedConf: 4, actualMin: 30, actualScore: 3, distractions: 2, notes: 'Slightly tired at night' },
+  ]);
+  const bId = uid();
+  mkStudy('builds', [
+    { id: bId, title: 'Spring Boot CRUD API', stack: 'Java, Spring Boot, PostgreSQL', status: 'Building', goalId: g1.id, impactMetric: '12 REST endpoints + JUnit integration tests', summary: 'Designed layered REST API with validation & DTO mapping.', date: t0 },
+  ]);
+  mkStudy('skills', [
+    { name: 'Spring Boot & REST APIs', category: 'Backend', level: 3, prereqs: [], verifiedProofs: [{ kind: 'build', id: bId, label: 'Build: Spring Boot CRUD API' }], notes: 'Backed by CRUD API project and cheat sheet note.' },
+    { name: 'Tree Dynamic Programming', category: 'Algorithms', level: 2, prereqs: [], verifiedProofs: [], notes: 'Practicing House Robber III & Diameter variants.' },
+  ]);
   for (const l of S.data.lists) { await DB.put('lists', l); await Sync.track('lists', l.id, 'put'); }
   S.settings.onboarded = true;
   await saveSettings();

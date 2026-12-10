@@ -27,8 +27,8 @@ my-life-os/
 │   ├── pwa.js              ← service worker & install prompt
 │   ├── app.js              ← router, shell, natural-language search/quick add, shortcuts, boot()
 │   ├── core/               ← utils.js, icons.js, ui.js (with [[wiki-link]] rendering)
-│   ├── domain/             ← finance.js, tasks.js, habits.js, goals.js, calendar.js, reminders.js, focus.js, nlp.js, csv-import.js, ics.js, backlinks.js
-│   └── views/              ← registry.js + all 11 route views + review.js (Weekly/Monthly Review Wizard)
+│   ├── domain/             ← finance.js, tasks.js, habits.js, goals.js, calendar.js, reminders.js, focus.js, study.js, insights.js, ai.js, nlp.js, csv-import.js, ics.js, backlinks.js
+│   └── views/              ← registry.js + all 14 route views (incl. focus.js, study.js, ask.js) + review.js
 ├── sw.js                   ← service worker (precaches shell, CSS, JS modules, vendor, icons)
 ├── manifest.webmanifest    ← app name, colours, icons
 ├── _headers                ← strict CSP & security headers for Netlify / Cloudflare Pages

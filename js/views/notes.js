@@ -4,7 +4,7 @@ import { $, esc, D, debounce } from '../core/utils.js';
 import { ic } from '../core/icons.js';
 import { confirmDelete, formModal, md, stripMd, empty, ui, setUI } from '../core/ui.js';
 import { save, removeItem, saveSettings, byId } from '../db.js';
-import { attachWikiAutocomplete, findBacklinks, wireWikiLinks } from '../domain/backlinks.js';
+import { attachWikiAutocomplete, extractWikiLinks, findBacklinks, wireWikiLinks } from '../domain/backlinks.js';
 import { openTask } from '../modals.js';
 import { goalDetail } from './goals.js';
 import { VIEWS, go, refresh } from './registry.js';
@@ -47,6 +47,7 @@ function drawEditor(n) {
   const preview = ui('notePreview', false);
   const folders = [...new Set([...S.settings.noteFolders, n.folder].filter(Boolean))];
   const bls = findBacklinks(n.title, n.id);
+  const outLinks = extractWikiLinks(n.body);
   box.innerHTML = `<div class="n-ed-h"><button class="btn ghost sm" data-back aria-label="Back to notes list">${ic('left')} Back</button>
     <div class="md-tools" ${preview ? 'hidden' : ''}>${[['bold', '**', '**'], ['italic', '*', '*'], ['heading', '## ', ''], ['list', '- ', ''], ['checklist', '- [ ] ', ''], ['code', '`', '`']].map(([i, a, b]) => `<button class="btn ghost icon sm" data-md="${esc(a)}|${esc(b)}" title="${i}" aria-label="${i}">${ic(i)}</button>`).join('')}</div>
     <span class="spacer"></span><span class="faint" style="font-size:12px" id="n-saved">Saved</span>
@@ -56,6 +57,7 @@ function drawEditor(n) {
     <input class="n-title" id="n-title" placeholder="Untitled" value="${esc(n.title)}">
     <div class="n-meta"><select class="input sm" id="n-folder"><option value="">No folder</option>${folders.map(f => `<option value="${esc(f)}" ${n.folder === f ? 'selected' : ''}>${esc(f)}</option>`).join('')}</select><div class="row nowrap" style="gap:6px;flex:1 1 160px;min-width:0">${ic('tag')}<input class="input sm" id="n-tags" placeholder="Tags, comma separated" value="${esc((n.tags || []).join(', '))}"></div></div>
     ${preview ? `<div class="md">${md(n.body) || '<p class="muted">Nothing to preview yet.</p>'}</div>` : `<textarea class="n-body" id="n-body" placeholder="Start writing… Type [[ to link notes, goals, or tasks">${esc(n.body)}</textarea>`}
+    <div class="row" id="n-outlinks" style="gap:6px;padding:8px 18px;border-top:1px solid var(--border)" ${!preview && outLinks.length ? '' : 'hidden'}>${outLinks.length ? `<span class="muted" style="font-size:12px">Links:</span>${outLinks.map(t => `<button type="button" class="wiki-link" data-wiki="${esc(t)}">[[${esc(t)}]]</button>`).join('')}` : ''}</div>
     ${bls.length ? `<div class="backlinks-box"><div class="bl-h"><span>Linked references (${bls.length})</span></div><div class="bl-list">${bls.map(r => `<button type="button" class="bl-item" data-bl-kind="${esc(r.kind)}" data-bl-id="${esc(r.id)}">${ic(r.icon)}<span class="ellipsis">${esc(r.title)}</span><span class="muted">${esc(r.sub)}</span></button>`).join('')}</div></div>` : ''}`;
 
   const st = $('#n-saved');
@@ -71,7 +73,17 @@ function drawEditor(n) {
     drawNoteList();
   }, 400);
 
-  const dirty = () => { st.textContent = 'Saving…'; persist(); };
+  const dirty = () => {
+    st.textContent = 'Saving…';
+    const ol = $('#n-outlinks', box);
+    if (ol && $('#n-body')) {
+      const ls = extractWikiLinks($('#n-body').value);
+      ol.hidden = !ls.length;
+      ol.innerHTML = ls.length ? `<span class="muted" style="font-size:12px">Links:</span>${ls.map(t => `<button type="button" class="wiki-link" data-wiki="${esc(t)}">[[${esc(t)}]]</button>`).join('')}` : '';
+      wireWikiLinks(ol);
+    }
+    persist();
+  };
   ['n-title', 'n-body', 'n-tags'].forEach(id => { const x = $('#' + id); if (x) x.oninput = dirty; });
   $('#n-folder').onchange = dirty;
   box.querySelectorAll('[data-pv]').forEach(b => b.onclick = async () => {

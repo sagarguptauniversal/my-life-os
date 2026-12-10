@@ -5,10 +5,17 @@ import { D, MONTHS, DOW, pad } from '../core/utils.js';
 export const DEFAULT_CAT_RULES = [
   { keyword: 'swiggy', category: 'Food', type: 'expense' },
   { keyword: 'zomato', category: 'Food', type: 'expense' },
+  { keyword: 'blinkit', category: 'Food', type: 'expense' },
+  { keyword: 'zepto', category: 'Food', type: 'expense' },
+  { keyword: 'instamart', category: 'Food', type: 'expense' },
+  { keyword: 'bigbasket', category: 'Food', type: 'expense' },
+  { keyword: 'starbucks', category: 'Food', type: 'expense' },
+  { keyword: 'cafe', category: 'Food', type: 'expense' },
   { keyword: 'lunch', category: 'Food', type: 'expense' },
   { keyword: 'dinner', category: 'Food', type: 'expense' },
   { keyword: 'breakfast', category: 'Food', type: 'expense' },
   { keyword: 'coffee', category: 'Food', type: 'expense' },
+  { keyword: 'tea', category: 'Food', type: 'expense' },
   { keyword: 'grocer', category: 'Food', type: 'expense' },
   { keyword: 'supermarket', category: 'Food', type: 'expense' },
   { keyword: 'restaurant', category: 'Food', type: 'expense' },
@@ -40,14 +47,20 @@ export const DEFAULT_CAT_RULES = [
   { keyword: 'medical', category: 'Health', type: 'expense' },
   { keyword: 'hospital', category: 'Health', type: 'expense' },
   { keyword: 'doctor', category: 'Health', type: 'expense' },
+  { keyword: 'apollo', category: 'Health', type: 'expense' },
+  { keyword: 'meds', category: 'Health', type: 'expense' },
+  { keyword: 'gym', category: 'Health', type: 'expense' },
   { keyword: 'tuition', category: 'Education', type: 'expense' },
   { keyword: 'course', category: 'Education', type: 'expense' },
   { keyword: 'udemy', category: 'Education', type: 'expense' },
   { keyword: 'salary', category: 'Salary', type: 'income' },
   { keyword: 'payroll', category: 'Salary', type: 'income' },
   { keyword: 'stipend', category: 'Salary', type: 'income' },
+  { keyword: 'bonus', category: 'Salary', type: 'income' },
   { keyword: 'freelance', category: 'Freelancing', type: 'income' },
   { keyword: 'dividend', category: 'Business', type: 'income' },
+  { keyword: 'interest', category: 'Business', type: 'income' },
+  { keyword: 'refund', category: 'Other', type: 'income' },
   { keyword: 'cashback', category: 'Other', type: 'income' },
 ];
 
@@ -140,6 +153,12 @@ export function parseQuickInput(raw) {
   if (s.length < 3) return null;
 
   // Explicit prefixes
+  if (/^(?:focus|pomodoro|pomo)(?:\s+(\d{1,3})m?)?(?:\s+(.+))?$/i.test(s)) {
+    const fm = s.match(/^(?:focus|pomodoro|pomo)(?:\s+(\d{1,3})m?)?(?:\s+(.+))?$/i);
+    const minutes = fm[1] ? Math.max(1, Math.min(240, +fm[1])) : (S.settings.pomodoro?.focusMin || 25);
+    const title = (fm[2] || '').trim() || 'Deep focus';
+    return { kind: 'focus', label: `Start ${minutes}m Focus · ${title}`, data: { minutes, taskTitle: title, phase: 'focus' } };
+  }
   if (/^note\s*:\s*(.+)/i.test(s)) {
     const body = s.replace(/^note\s*:\s*/i, '').trim();
     const lines = body.split('\n');
@@ -154,6 +173,11 @@ export function parseQuickInput(raw) {
   const moneyRe = /^(?:spent|paid|expense|bought|cost)\s+(?:₹|\$|€|£)?\s*([\d,]+(?:\.\d{1,2})?)\b/i;
   const incRe = /^(?:earned|received|income|got|salary)\s+(?:₹|\$|€|£)?\s*([\d,]+(?:\.\d{1,2})?)\b/i;
   const signRe = /^([+-])(?:₹|\$|€|£)?\s*([\d,]+(?:\.\d{1,2})?)\s+(.+)$/;
+  const curLeadRe = /^(?:₹|\$|€|£)\s*([\d,]+(?:\.\d{1,2})?)\s+(.+)$/;
+  const bareLeadRe = /^([\d,]+(?:\.\d{1,2})?)\s+(?!am\b|pm\b|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)([a-z][a-z0-9\s]+)$/i;
+  const bareMidRe = /^([a-z][a-z\s]{1,30}?)\s+(₹|\$|€|£)?([\d,]{2,}(?:\.\d{1,2})?)(?:\s+(.+))?$/i;
+  const looksTaskish = /^(?:todo|task|event|meeting)\b|[!#]|\b(?:am|pm|tomorrow|tmrw|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i.test(s);
+
   let txMatch = s.match(moneyRe) || s.match(incRe);
   let txType = incRe.test(s) ? 'income' : 'expense';
   let amt = null, rest = s;
@@ -165,9 +189,39 @@ export function parseQuickInput(raw) {
     txType = sm[1] === '+' ? 'income' : 'expense';
     amt = Number(sm[2].replace(/,/g, ''));
     rest = sm[3].trim();
+  } else if (curLeadRe.test(s)) {
+    const cm = s.match(curLeadRe);
+    amt = Number(cm[1].replace(/,/g, ''));
+    rest = cm[2].trim();
+  } else if (!looksTaskish && bareLeadRe.test(s)) {
+    const bm = s.match(bareLeadRe);
+    amt = Number(bm[1].replace(/,/g, ''));
+    rest = bm[2].trim();
+  } else if (!looksTaskish && bareMidRe.test(s)) {
+    const tm = s.match(bareMidRe);
+    const val = Number(tm[3].replace(/,/g, ''));
+    const looksYear = !tm[2] && val >= 1900 && val <= 2100 && !/\b(?:split|monthly|weekly|daily|yearly)\b/i.test(s);
+    if (!looksYear) {
+      amt = val;
+      rest = `${tm[1]} ${tm[4] || ''}`.trim();
+    }
   }
 
   if (amt > 0 && amt < 1e11) {
+    let split = false, splitPerson = '', splitOwed = '';
+    const spm = rest.match(/\bsplit(?:\s+with)?\s+([a-z][a-z0-9]*(?:\s+[a-z][a-z0-9]*)?)\s*$/i);
+    if (spm) {
+      split = true;
+      splitPerson = spm[1].trim();
+      splitOwed = Math.round(amt * 50) / 100;
+      rest = rest.slice(0, spm.index).trim();
+    }
+    let recur = 'none';
+    const recM = rest.match(/\b(daily|weekly|monthly|yearly)\b/i);
+    if (recM) {
+      recur = recM[1].toLowerCase();
+      rest = rest.replace(recM[0], ' ');
+    }
     const dRes = extractDateToken(rest);
     const date = dRes.date || D.today();
     rest = dRes.text;
@@ -177,13 +231,14 @@ export function parseQuickInput(raw) {
       if (re.test(rest)) { method = m; rest = rest.replace(re, ' '); break; }
     }
     rest = rest.replace(/\b(on|for|via|by|using)\b/gi, ' ').replace(/\s+/g, ' ').trim();
-    const matched = matchCategoryRule(rest, txType);
+    const matched = matchCategoryRule(rest, txType === 'income' ? 'income' : '');
+    if (matched && !incRe.test(s) && !signRe.test(s) && matched.type === 'income') txType = 'income';
     const category = matched ? matched.category : (txType === 'income' ? (S.settings.incomeCats[0] || 'Other') : (S.settings.expenseCats[0] || 'Other'));
     const desc = rest || category;
     return {
       kind: 'tx',
-      label: `${txType === 'income' ? 'Income' : 'Expense'}: ${desc} · ${category}${method ? ' · ' + method : ''} · ${D.rel(date)}`,
-      data: { type: txType, amount: amt, category, date, method, desc, recur: 'none' },
+      label: `${txType === 'income' ? 'Income' : 'Expense'}: ${desc} · ${category}${split ? ` · Split w/ ${splitPerson}` : ''}${recur !== 'none' ? ` · ${recur}` : ''} · ${D.rel(date)}`,
+      data: { type: txType, amount: amt, category, date, method, desc, recur, split, splitPerson, splitOwed },
     };
   }
 

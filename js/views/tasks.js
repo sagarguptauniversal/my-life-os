@@ -7,7 +7,7 @@ import { save, byId } from '../db.js';
 import { PRIORITIES, STATUSES, T } from '../domain/tasks.js';
 import { taskFocusMinutes, openFocusModal } from '../domain/focus.js';
 import { openTask, prioPill, wireTaskLines } from '../modals.js';
-import { VIEWS, refresh } from './registry.js';
+import { VIEWS, go, refresh } from './registry.js';
 
 export function monthGrid(ym, cellFn, sel) {
   const first = ym + '-01', start = D.weekStart(first), days = [];
@@ -119,6 +119,7 @@ VIEWS.tasks = {
     const tags = [...new Set(S.data.tasks.flatMap(t => t.tags || []))].sort();
     const cats = [...new Set([...S.settings.taskCats, ...S.data.tasks.map(t => t.category).filter(Boolean)])];
     el.innerHTML = `<div class="page-head"><div><h2>Tasks</h2><p>${T.open().length} open · ${T.completed().filter(t => D.ym(T.completedOn(t) || '') === D.ym(D.today())).length} completed this month</p></div><span class="spacer"></span>
+      <button class="btn" data-fstudio>${ic('timer')} Focus</button>
       <div class="tabs">${[['list', 'list', 'List'], ['board', 'board', 'Board'], ['calendar', 'calendar', 'Calendar']].map(([k, i, l]) => `<button class="${view === k ? 'on' : ''}" data-view="${k}">${ic(i)}<span class="hide-sm">${l}</span></button>`).join('')}</div>
       <button class="btn primary" data-new>${ic('plus')} New task</button></div>
       ${view === 'list' ? `<div class="toolbar"><div class="tabs">${lists.map(([k, l, n]) => `<button class="${list === k ? 'on' : ''}" data-list="${k}">${l} <span class="cnt">${n}</span></button>`).join('')}</div></div>` : ''}
@@ -130,6 +131,7 @@ VIEWS.tasks = {
         <select class="input sm" id="tk-sort">${[['due', 'Sort: Due date'], ['priority', 'Sort: Priority'], ['created', 'Sort: Newest'], ['title', 'Sort: A–Z']].map(([k, l]) => `<option value="${k}" ${f.sort === k ? 'selected' : ''}>${l}</option>`).join('')}</select>` : ''}
         ${f.q || f.prio || f.cat || f.tag || f.status ? `<button class="btn sm ghost" data-clear>${ic('x')} Clear filters</button>` : ''}</div>
       <div id="tk-body"></div>`;
+    el.querySelector('[data-fstudio]').onclick = () => go('focus');
     el.querySelectorAll('[data-view]').forEach(b => b.onclick = () => { setUI('taskView', b.dataset.view); refresh(); });
     el.querySelectorAll('[data-list]').forEach(b => b.onclick = () => { setUI('taskList', b.dataset.list); refresh(); });
     el.querySelector('[data-new]').onclick = () => openTask(null, list === 'today' ? { due: D.today() } : list === 'important' ? { important: true } : {});

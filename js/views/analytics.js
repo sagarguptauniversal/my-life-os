@@ -9,6 +9,7 @@ import { T } from '../domain/tasks.js';
 import { H } from '../domain/habits.js';
 import { G } from '../domain/goals.js';
 import { focusMinutesInRange } from '../domain/focus.js';
+import { Study, fadingTopicsBoard, subjectReadiness, mistakePatternRadar } from '../domain/study.js';
 import { goalDetail } from './goals.js';
 import { MOODS } from './journal.js';
 import { openReviewWizard } from './review.js';
@@ -30,6 +31,10 @@ VIEWS.analytics = {
     const done = S.data.tasks.filter(t => { const c = T.completedOn(t); return c && c >= a && c <= b; });
     const created = S.data.tasks.filter(t => { const c = D.dayOfEpoch(t.createdAt); return c >= a && c <= b; });
     const fMins = focusMinutesInRange(a, b);
+    const studySubs = Study.all('subjects').map(s => subjectReadiness(s.id)).filter(Boolean);
+    const studyAvg = studySubs.length ? Math.round(sum(studySubs, s => s.score) / studySubs.length) : 0;
+    const studyFading = fadingTopicsBoard().filter(t => t.urgency !== 'fresh').length;
+    const studyRadar = mistakePatternRadar();
     const hs = H.active();
     const monthHab = m => {
       const end = m === nowYm ? D.today() : m + '-' + pad(D.daysInMonth(m));
@@ -47,6 +52,7 @@ VIEWS.analytics = {
         <div class="card kpi"><div class="lbl">Tasks completed</div><div class="val">${done.length}</div><div class="sub">${created.length ? pct(done.filter(t => created.includes(t)).length, created.length) + '% of new tasks done' : 'No tasks created'}${fMins ? ` · ${fMins}m focus` : ''}</div></div>
         <div class="card kpi"><div class="lbl">Habit consistency</div><div class="val">${(() => { const v = months.map(monthHab).filter(x => x != null); return v.length ? Math.round(sum(v) / v.length) + '%' : '—'; })()}</div><div class="sub">Average daily completion</div></div>
         <div class="card kpi"><div class="lbl">Goals</div><div class="val">${S.data.goals.filter(g => G.done(g) && g.completedAt && D.dayOfEpoch(g.completedAt) >= a).length}</div><div class="sub">achieved in range · ${S.data.goals.filter(g => !G.done(g)).length} active</div></div>
+        <div class="card kpi"><div class="lbl">Study readiness</div><div class="val">${studySubs.length ? studyAvg + '%' : '—'}</div><div class="sub">${studyFading} fading topic(s) · ${studyRadar.openMistakes} open mistake(s)</div></div>
       </div>
       <div class="dash">
         <div class="card w-8"><div class="card-h"><h3>Income &amp; expense trend</h3></div><div class="card-b"><div class="chart-box"><canvas id="an-ie"></canvas></div></div></div>

@@ -10,12 +10,14 @@ import { AppLock, registerAppLockHooks } from './applock.js';
 import { ZK, registerZKHooks } from './zk.js';
 import { Sync, registerSyncHooks } from './sync.js';
 import { PWA } from './pwa.js';
-import { F, processRecurringTx } from './domain/finance.js';
+import { F, processRecurringTx, nextRecurDate } from './domain/finance.js';
 import { T, registerTaskHooks } from './domain/tasks.js';
 import { H } from './domain/habits.js';
 import { G } from './domain/goals.js';
 import { E } from './domain/calendar.js';
-import { Focus, registerFocusHooks, openFocusModal } from './domain/focus.js';
+import { Focus, registerFocusHooks, openFocusModal, openZenOverlay, pomoCfg } from './domain/focus.js';
+import { Study, isStudyList } from './domain/study.js';
+import { askMyOS } from './domain/ai.js';
 import { parseQuickInput } from './domain/nlp.js';
 import { computeAlerts, checkReminders, registerReminderHooks } from './domain/reminders.js';
 import { openTx, openTask, openHabit, openGoal, openEvent, openDebt, openContribution } from './modals.js';
@@ -27,6 +29,9 @@ import { VIEWS, go, render, refresh } from './views/registry.js';
 import { tickClock } from './views/dashboard.js';
 import './views/finance.js';
 import './views/tasks.js';
+import './views/focus.js';
+import './views/study.js';
+import './views/ask.js';
 import './views/habits.js';
 import { goalDetail } from './views/goals.js';
 import './views/notes.js';
@@ -37,8 +42,8 @@ import { performDeviceErase, registerSettingsHooks } from './views/settings.js';
 import './views/analytics.js';
 
 const NAV = [
-  ['Overview', [['home', 'Dashboard', 'home'], ['analytics', 'Analytics', 'chart']]],
-  ['Manage', [['finance', 'Finance', 'wallet'], ['tasks', 'Tasks', 'tasks'], ['habits', 'Habits', 'flame'], ['goals', 'Goals', 'target'], ['calendar', 'Calendar', 'calendar']]],
+  ['Overview', [['home', 'Dashboard', 'home'], ['analytics', 'Analytics', 'chart'], ['ask', 'Ask my OS', 'bot']]],
+  ['Manage', [['finance', 'Finance', 'wallet'], ['tasks', 'Tasks', 'tasks'], ['habits', 'Habits', 'flame'], ['focus', 'Focus timer', 'timer'], ['study', 'Study OS', 'brain'], ['goals', 'Goals', 'target'], ['calendar', 'Calendar', 'calendar']]],
   ['Personal', [['notes', 'Notes', 'note'], ['journal', 'Journal', 'book'], ['records', 'Records & Lists', 'folder']]],
 ];
 
@@ -50,7 +55,7 @@ function shellHTML() {
       <nav class="nav" id="nav">${NAV.map(([sec, items]) => `<div class="nav-sec">${sec}</div>${items.map(([r, l, i]) => `<a href="#${r}" data-route="${r}" title="${l}">${ic(i)}<span>${l}</span><span class="badge" data-badge="${r}" hidden></span></a>`).join('')}`).join('')}</nav>
       <div class="side-foot"><a class="btn ghost sm" href="#prefs" data-route="prefs" style="flex:1;justify-content:flex-start" title="Settings">${ic('sliders')}<span class="lbl">Settings</span></a><button class="btn ghost icon sm" id="quick-lock" hidden aria-label="Lock app" title="Lock app">${ic('lock')}</button><button class="btn ghost icon sm collapse-btn" id="collapse" aria-label="Collapse sidebar" title="Collapse sidebar">${ic('panel')}</button></div></aside>
     <div class="main"><header class="topbar"><button class="btn ghost icon menu-btn" id="menu" aria-label="Open menu">${ic('menu')}</button><span class="top-mark">${Brand.mark(26)}</span><h1 id="page-title">Dashboard</h1>
-      <div class="top-search">${ic('search')}<input id="gsearch" placeholder="Search everything…" autocomplete="off" aria-label="Search everything"><kbd>/</kbd><div class="search-results" id="gresults" hidden></div></div>
+      <div class="top-search">${ic('search')}<input id="gsearch" placeholder="Search or quick add…" autocomplete="off" aria-label="Search or quick add"><kbd>/</kbd><div class="search-results" id="gresults" hidden></div></div>
       <button class="sync-ind" id="sync-ind" hidden data-st="off" title="Cloud sync" aria-label="Cloud sync status"><span class="dot"></span>${ic('cloud')}<span class="lbl">Sync</span><span class="pending-badge" hidden></span></button>
       <button class="btn ghost icon" id="theme-btn" aria-label="Toggle theme" title="Toggle light/dark"></button>
       <div style="position:relative"><button class="btn ghost icon" id="bell" aria-label="Notifications">${ic('bell')}</button><div class="notif-panel" id="notif" hidden></div></div></header>
@@ -106,16 +111,40 @@ export function searchAll(q) {
   S.data.habits.filter(h => has(h.name)).slice(0, 4).forEach(h => add('Habits', 'flame', h.name, `${H.streak(h)} streak`, () => go('habits')));
   S.data.events.filter(e => has(e.title, e.note, e.location)).slice(0, 4).forEach(e => add('Events', 'calendar', e.title, D.fmt(e.date) + (e.recur !== 'none' ? ' · repeats ' + e.recur : ''), () => openEvent(e)));
   S.data.journal.filter(j => has(j.body)).slice(0, 4).forEach(j => add('Journal', 'book', D.fmt(j.id), (j.body || '').slice(0, 60), () => { setUI('jDate', j.id); setUI('jMonth', D.ym(j.id)); go('journal'); }));
-  S.data.lists.forEach(l => (l.items || []).filter(it => has(...Object.values(it).map(String))).slice(0, 3).forEach(it => { const K = LIST_KINDS[l.kind] || LIST_KINDS.custom; add('Records', K.icon, it[K.title] || 'Item', l.name, () => { setUI('listSel', l.id); go('records'); setTimeout(() => openListItem(byId('lists', l.id), it), 50); }); }));
+  S.data.lists.filter(l => !isStudyList(l)).forEach(l => (l.items || []).filter(it => has(...Object.values(it).map(String))).slice(0, 3).forEach(it => { const K = LIST_KINDS[l.kind] || LIST_KINDS.custom; add('Records', K.icon, it[K.title] || 'Item', l.name, () => { setUI('listSel', l.id); go('records'); setTimeout(() => openListItem(byId('lists', l.id), it), 50); }); }));
+  Study.all('subjects').filter(s => has(s.name, s.code)).slice(0, 3).forEach(s => add('Study', 'brain', s.name, 'Study subject', () => { setUI('studyTab', 'planner'); go('study'); }));
+  Study.all('topics').filter(t => has(t.name)).slice(0, 4).forEach(t => add('Study', 'brain', t.name, `Topic · ${t.status || 'learning'}`, () => { setUI('studyTab', 'memory'); go('study'); }));
+  Study.all('mistakes').filter(m => has(m.title, m.cause, m.lesson, m.symptom)).slice(0, 3).forEach(m => add('Study', 'bug', m.title, `${m.kind === 'debug' ? 'Debug' : 'Mistake'} · ${m.cause}`, () => { setUI('studyTab', 'mistakes'); go('study'); }));
+  Study.all('builds').filter(b => has(b.title, b.stack, b.summary)).slice(0, 3).forEach(b => add('Study', 'code', b.title, `Build · ${b.status}`, () => { setUI('studyTab', 'skills'); go('study'); }));
   S.data.debts.filter(d => has(d.person, d.note)).slice(0, 3).forEach(d => add('Money owed', 'swap', d.person, money(d.amount) + (d.settled ? ' · settled' : ''), () => openDebt(d)));
   return out;
 }
 
 async function runQuickAdd(parsed, editOnly = false) {
   if (!parsed) return;
+  if (parsed.kind === 'focus') {
+    Focus.start(parsed.data);
+    go('focus');
+    return;
+  }
   if (parsed.kind === 'tx') {
     if (editOnly) { openTx(parsed.data); return; }
-    await save('tx', parsed.data);
+    const d = Object.assign({}, parsed.data);
+    if (d.recur && d.recur !== 'none') d.recurNext = nextRecurDate(d.date, d.recur);
+    const savedTx = await save('tx', d);
+    if (savedTx.split && savedTx.splitPerson && savedTx.splitOwed > 0) {
+      const debt = await save('debts', {
+        direction: 'owed',
+        person: savedTx.splitPerson,
+        amount: savedTx.splitOwed,
+        date: savedTx.date,
+        note: `Split: ${savedTx.desc || savedTx.category}`,
+        txId: savedTx.id,
+        settled: false,
+      }, { silent: true });
+      savedTx.splitDebtId = debt.id;
+      await save('tx', savedTx, { silent: true });
+    }
     toast('Transaction added', 'good');
   } else if (parsed.kind === 'task') {
     if (editOnly) { openTask(parsed.data); return; }
@@ -218,7 +247,7 @@ function wireShell() {
   $('#scrim').onclick = () => app.classList.remove('nav-open');
   $$('.sidebar a').forEach(a => a.addEventListener('click', () => {
     app.classList.remove('nav-open');
-    clearUI('finTab', 'taskList', 'taskView', 'goalFilter', 'anRange', 'calView', 'noteSel', 'notePreview', 'finMonth', 'habitDay', 'calDate', 'jDate', 'jMonth', 'taskCalMonth', 'anFrom', 'anTo');
+    clearUI('finTab', 'taskList', 'taskView', 'goalFilter', 'anRange', 'calView', 'noteSel', 'notePreview', 'finMonth', 'habitDay', 'calDate', 'jDate', 'jMonth', 'taskCalMonth', 'anFrom', 'anTo', 'studyTab', 'studySub', 'mistFilter', 'askScope', 'microOn', 'cardFlip', 'tutorSub', 'tutorTop', 'tutorNote');
   }));
   $('#theme-btn').onclick = async () => { S.settings.theme = effectiveDark() ? 'light' : 'dark'; applyTheme(); await saveSettings(); render(true); };
   $('#bell').onclick = e => { e.stopPropagation(); $('#gresults').hidden = true; const p = $('#notif'); p.hidden = !p.hidden; renderBell(); };
@@ -252,7 +281,7 @@ function wireShell() {
       if (q) { e.preventDefault(); fab.classList.remove('open'); q.fn(); return; }
     }
     if (gPending && Date.now() - gPending < 1200) {
-      const m = { d: 'home', f: 'finance', t: 'tasks', h: 'habits', g: 'goals', n: 'notes', j: 'journal', c: 'calendar', r: 'records', a: 'analytics', s: 'prefs' }[k];
+      const m = { d: 'home', f: 'finance', t: 'tasks', h: 'habits', p: 'focus', y: 'study', i: 'ask', g: 'goals', n: 'notes', j: 'journal', c: 'calendar', r: 'records', a: 'analytics', s: 'prefs' }[k];
       gPending = 0;
       if (m) { e.preventDefault(); go(m); return; }
     }
@@ -283,7 +312,7 @@ registerVaultHooks({
   refresh,
 });
 registerTaskHooks({ refresh });
-registerFocusHooks({ refresh });
+registerFocusHooks({ refresh, go });
 registerReminderHooks({ go, renderBell });
 registerSyncHooks({
   refresh,
@@ -313,7 +342,7 @@ registerZKHooks({
 /* ---------- Expose public API on window for console & Playwright tests ---------- */
 Object.assign(window, {
   S, STORES, DB, Sync, Vault, AppLock, ZK, PWA,
-  F, T, H, G, E, Focus, parseQuickInput, D, nowMs, getClockOffset, setClockOffset,
+  F, T, H, G, E, Focus, Study, askMyOS, pomoCfg, openZenOverlay, parseQuickInput, D, nowMs, getClockOffset, setClockOffset,
   save, removeItem, saveSettings, byId,
   refresh, go, setUI, ui, clearUI, lsGet, lsSet,
   openContribution, openTx, openTask, openHabit, openGoal, openEvent, openFocusModal,

@@ -445,6 +445,29 @@ async function inspectLayout(page) {
   await p.evaluate(() => Focus.cancel());
   check(focusMobChecks.every(x => x.overflow <= 0 && x.leftOk && x.rightOk && !x.overlap), 'Floating Focus bar fits cleanly inside 320px/390px viewports without overlapping FAB', JSON.stringify(focusMobChecks));
 
+  // 10. All 6 Study OS tabs & Ask my OS fit 390px viewport cleanly with zero horizontal scroll
+  await p.setViewportSize({ width: 390, height: 844 });
+  await p.evaluate(() => loadDemo());
+  await sleep(300);
+  const studyMobResults = [];
+  await p.goto(APP + '#study');
+  await p.waitForSelector('[data-stab]');
+  for (const tab of ['focus', 'memory', 'mistakes', 'planner', 'tutor', 'skills']) {
+    await p.click(`[data-stab="${tab}"]`);
+    await sleep(160);
+    const rep = await inspectLayout(p);
+    studyMobResults.push({ tab, overflow: rep.docOverflow });
+  }
+  await p.goto(APP + '#ask');
+  await p.waitForSelector('#ask-q');
+  await sleep(150);
+  const askRep = await inspectLayout(p);
+  check(
+    studyMobResults.every(x => x.overflow <= 0) && askRep.docOverflow <= 0,
+    'All 6 Study OS tabs and Ask my OS fit 390px mobile width with zero horizontal overflow',
+    JSON.stringify({ studyMobResults, askOverflow: askRep.docOverflow })
+  );
+
   check(errs.length === 0, 'No page errors during mobile sweep', errs.join(' | '));
 
   await browser.close();

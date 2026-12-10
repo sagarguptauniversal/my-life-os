@@ -14,18 +14,24 @@ import { go } from './registry.js';
 
 function computeDigest(period = 'week') {
   const today = D.today();
-  let from, to = today, label;
+  let from, to = today, prevFrom, prevTo, label;
   if (period === 'month') {
     const ym = D.ym(today);
+    const pym = D.ymAdd(ym, -1);
     from = ym + '-01';
+    prevFrom = pym + '-01';
+    prevTo = D.add(from, -1);
     label = D.ymLabel(ym);
   } else {
     from = D.add(today, -6);
+    prevTo = D.add(from, -1);
+    prevFrom = D.add(prevTo, -6);
     label = `${D.short(from)} – ${D.short(today)}`;
   }
 
   const txs = F.inRange(from, to);
   const fin = F.totals(txs);
+  const prevFin = F.totals(F.inRange(prevFrom, prevTo));
   const topCats = F.byCategory(txs).slice(0, 3);
   const overBudgets = F.budgetStatus(D.ym(today)).filter(b => b.pct >= 100);
 
@@ -33,8 +39,14 @@ function computeDigest(period = 'week') {
     const c = T.completedOn(t);
     return c && c >= from && c <= to;
   });
-  const rolledOver = T.overdue().length;
+  const prevDoneTasks = S.data.tasks.filter(t => {
+    const c = T.completedOn(t);
+    return c && c >= prevFrom && c <= prevTo;
+  });
+  const rolledOverList = T.overdue();
+  const rolledOver = rolledOverList.length;
   const focusMins = focusMinutesInRange(from, to);
+  const prevFocusMins = focusMinutesInRange(prevFrom, prevTo);
 
   const hs = H.active();
   const days = D.range(from, to).filter(k => k <= today);
@@ -47,7 +59,11 @@ function computeDigest(period = 'week') {
   const moodList = jEntries.filter(j => j.mood);
   const avgMood = moodList.length ? MOODS[clamp(Math.round(sum(moodList, j => j.mood) / moodList.length), 1, 5) - 1].label : '—';
 
-  return { period, label, from, to, fin, topCats, overBudgets, doneTasks, rolledOver, focusMins, habitAvg, topHabit, activeGoals, jEntries, avgMood };
+  return {
+    period, label, from, to, fin, prevFin, topCats, overBudgets,
+    doneTasks, prevDoneTasks, rolledOver, rolledOverList,
+    focusMins, prevFocusMins, habitAvg, topHabit, activeGoals, jEntries, avgMood,
+  };
 }
 
 function formatMarkdownReview(d, wins, blockers, nextFocus) {
@@ -85,11 +101,12 @@ export function openReviewWizard(initialPeriod = 'week') {
           <div class="seg" id="rv-period" style="max-width:220px"><button type="button" class="${period === 'week' ? 'on' : ''}" data-p="week">Weekly</button><button type="button" class="${period === 'month' ? 'on' : ''}" data-p="month">Monthly</button></div>
         </div>
         <div class="kpis k4" style="margin:0">
-          <div class="card kpi"><div class="lbl">${ic('wallet')} Net cashflow</div><div class="val ${d.fin.net < 0 ? 'bad' : 'good'}">${money(d.fin.net, { sign: true })}</div><div class="sub">In ${money(d.fin.inc)} · Out ${money(d.fin.exp)}</div></div>
-          <div class="card kpi"><div class="lbl">${ic('tasks')} Tasks &amp; Focus</div><div class="val">${d.doneTasks.length}</div><div class="sub">${d.rolledOver} overdue · ${d.focusMins}m focus</div></div>
+          <div class="card kpi"><div class="lbl">${ic('wallet')} Net cashflow</div><div class="val ${d.fin.net < 0 ? 'bad' : 'good'}">${money(d.fin.net, { sign: true })}</div><div class="sub">In ${money(d.fin.inc)} · Out ${money(d.fin.exp)}${d.prevFin.inc || d.prevFin.exp ? ` · ${money(d.fin.net - d.prevFin.net, { sign: true })} vs prev` : ''}</div></div>
+          <div class="card kpi"><div class="lbl">${ic('tasks')} Tasks &amp; Focus</div><div class="val">${d.doneTasks.length}</div><div class="sub">${d.rolledOver} overdue · ${d.focusMins}m focus${d.prevFocusMins ? ` (${d.focusMins - d.prevFocusMins >= 0 ? '+' : ''}${d.focusMins - d.prevFocusMins}m)` : ''}</div></div>
           <div class="card kpi"><div class="lbl">${ic('flame')} Habits</div><div class="val">${d.habitAvg != null ? d.habitAvg + '%' : '—'}</div><div class="sub">${d.topHabit ? `Top: ${esc(d.topHabit.name)} (${H.streak(d.topHabit)})` : 'No active habits'}</div></div>
           <div class="card kpi"><div class="lbl">${ic('book')} Mood &amp; Goals</div><div class="val">${esc(d.avgMood)}</div><div class="sub">${d.jEntries.length} entries · ${d.activeGoals.length} active goals</div></div>
         </div>
+        ${d.rolledOver ? `<div class="banner" style="margin:0">${ic('calendar')}<span><b>${d.rolledOver}</b> overdue task${d.rolledOver === 1 ? '' : 's'} can be rescheduled to today cleanly.</span><span class="spacer"></span><button type="button" class="btn sm" id="rv-roll">Move overdue to today</button></div>` : ''}
         ${d.overBudgets.length ? `<div class="banner warn" style="margin:0">${ic('alert')}<span>Over budget: ${d.overBudgets.map(b => esc(b.category)).join(', ')}</span></div>` : ''}
         <div class="stack" style="gap:10px">
           <div class="field"><label for="rv-wins">1. What went well?</label><textarea class="input" id="rv-wins" rows="2" placeholder="Highlight key wins, habits kept, or milestones hit…"></textarea></div>
@@ -98,6 +115,16 @@ export function openReviewWizard(initialPeriod = 'week') {
         </div>`;
 
         wrap.querySelectorAll('#rv-period button').forEach(b => b.onclick = () => { period = b.dataset.p; draw(); });
+        const rollBtn = wrap.querySelector('#rv-roll');
+        if (rollBtn) rollBtn.onclick = async () => {
+          const td = D.today();
+          for (const t of d.rolledOverList) {
+            t.due = td;
+            await save('tasks', t, { silent: true });
+          }
+          toast(`Moved ${d.rolledOverList.length} overdue task(s) to today`, 'good');
+          draw();
+        };
       };
 
       const readFields = () => ({

@@ -41,6 +41,28 @@ export const DEFAULT_SETTINGS = {
   noteFolders: ['Personal', 'Study', 'Ideas'],
   catRules: [],
   focusLog: [],
+  pomodoro: {
+    focusMin: 25,
+    shortBreakMin: 5,
+    longBreakMin: 15,
+    rounds: 4,
+    dailyGoalMin: 100,
+    autoBreak: false,
+    autoFocus: false,
+    sound: true,
+    ambient: 'off',
+    volume: 0.25,
+  },
+  ai: {
+    provider: 'none',       // 'none' | 'ondevice' | 'ollama' | 'gemini' | 'groq' | 'openrouter'
+    privacyTier: 'strict',  // 'strict' | 'redacted' | 'full_local'
+    ollamaUrl: 'http://127.0.0.1:11434',
+    ollamaModel: 'llama3.2',
+    geminiModel: 'gemini-2.5-flash',
+    groqModel: 'llama-3.3-70b-versatile',
+    openrouterModel: 'meta-llama/llama-3.3-70b-instruct:free',
+    cloudFullConsent: false,
+  },
   widgets: DEFAULT_WIDGETS.map(id => ({ id, on: true })),
   onboarded: false,
   notified: {},

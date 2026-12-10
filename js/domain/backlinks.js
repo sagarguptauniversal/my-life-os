@@ -2,8 +2,8 @@
 import { S } from '../state.js';
 import { esc } from '../core/utils.js';
 import { ic } from '../core/icons.js';
-import { toast, setUI } from '../core/ui.js';
-import { byId } from '../db.js';
+import { toast, setUI, confirmBox } from '../core/ui.js';
+import { byId, save } from '../db.js';
 import { go } from '../views/registry.js';
 
 const WIKI_RE = /\[\[([^[\]\n]+)\]\]/g;
@@ -64,9 +64,20 @@ export function resolveWikiTarget(raw) {
 }
 
 export async function openWikiTarget(raw) {
-  const hit = resolveWikiTarget(raw);
+  const clean = String(raw || '').trim();
+  const hit = resolveWikiTarget(clean);
   if (!hit) {
-    toast(`No linked item named "${raw}" found.`, 'info');
+    const title = clean.replace(/^(note|goal|task):/i, '').trim();
+    if (!title) return;
+    if (await confirmBox({ title: `Create linked note?`, message: `"${title}" was not found. Create a new note with this title and open it?`, okText: 'Create & open' })) {
+      const n = await save('notes', { title, body: '', folder: '', tags: [], pinned: false });
+      setUI('noteSel', n.id);
+      setUI('noteFolder', 'all');
+      setUI('notePreview', false);
+      go('notes');
+    } else {
+      toast(`No linked item named "${title}" found.`, 'info');
+    }
     return;
   }
   if (hit.kind === 'note') {

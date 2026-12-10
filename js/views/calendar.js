@@ -5,7 +5,7 @@ import { ui, setUI } from '../core/ui.js';
 import { byId } from '../db.js';
 import { H } from '../domain/habits.js';
 import { agendaOn } from '../domain/calendar.js';
-import { exportCalendarICS } from '../domain/ics.js';
+import { exportCalendarICS, openIcsImportModal } from '../domain/ics.js';
 import { openTask, openEvent } from '../modals.js';
 import { monthGrid } from './tasks.js';
 import { goalDetail } from './goals.js';
@@ -70,11 +70,12 @@ VIEWS.calendar = {
   render(el) {
     const view = ui('calView', 'month'), day = ui('calDate', D.today());
     const label = view === 'month' ? D.ymLabel(D.ym(day)) : view === 'week' ? (() => { const s = D.weekStart(day), e = D.add(s, 6); return `${D.short(s)} – ${D.short(e)} ${D.parse(e).getFullYear()}`; })() : D.long(day);
-    el.innerHTML = `<div class="page-head"><div><h2>Calendar</h2><p>Events, tasks, deadlines, birthdays and renewals in one view.</p></div><span class="spacer"></span><button class="btn" data-ics>${ic('download')} Export .ics</button><button class="btn primary" data-newev>${ic('plus')} New event</button></div>
+    el.innerHTML = `<div class="page-head"><div><h2>Calendar</h2><p>Events, tasks, deadlines, birthdays and renewals in one view.</p></div><span class="spacer"></span><button class="btn" data-ics-imp>${ic('upload')} Import .ics</button><button class="btn" data-ics>${ic('download')} Export .ics</button><button class="btn primary" data-newev>${ic('plus')} New event</button></div>
       <div class="toolbar"><div class="row nowrap" style="gap:4px"><button class="btn icon sm" data-cn="-1" aria-label="Previous">${ic('left')}</button><button class="btn sm" data-cn="0">Today</button><button class="btn icon sm" data-cn="1" aria-label="Next">${ic('right')}</button></div><h3 style="font-size:16px;font-weight:620;margin:0 6px">${esc(label)}</h3><span class="spacer"></span>
         <div class="tabs">${['month', 'week', 'day'].map(v => `<button class="${view === v ? 'on' : ''}" data-cv="${v}">${v[0].toUpperCase() + v.slice(1)}</button>`).join('')}</div></div>
       <div class="row" style="gap:14px;margin-bottom:12px;font-size:12px">${[['ev', 'Events'], ['tk', 'Tasks'], ['dl', 'Goal deadlines'], ['dt', 'Important dates'], ['sub', 'Renewals']].map(([k, l]) => `<span class="row nowrap" style="gap:6px"><span class="dotc" style="background:var(${{ ev: '--accent', tk: '--info', dl: '--bad', dt: '--warn', sub: '--good' }[k]})"></span>${l}</span>`).join('')}</div>
       <div id="cal-body"></div>`;
+    el.querySelector('[data-ics-imp]').onclick = () => openIcsImportModal(refresh);
     el.querySelector('[data-ics]').onclick = () => exportCalendarICS();
     el.querySelector('[data-newev]').onclick = () => openEvent(null, { date: day });
     el.querySelectorAll('[data-cv]').forEach(b => b.onclick = () => { setUI('calView', b.dataset.cv); refresh(); });

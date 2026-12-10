@@ -13,6 +13,7 @@ import { Vault } from '../vault.js';
 import { buildBackupPayload, encryptBackup, decryptBackup, isEncryptedBackup } from '../backup.js';
 import { AppLock } from '../applock.js';
 import { ZK } from '../zk.js';
+import { AI_PROVIDERS, PRIVACY_TIERS, aiCfg, getAIKeys, setAIKey, clearAllAIKeys, testAIConnection, effectivePrivacyTier } from '../domain/ai.js';
 import { Sync } from '../sync.js';
 import { PWA } from '../pwa.js';
 import { hasDemo, loadDemo, removeDemo, ensureDefaultLists } from '../demo.js';
@@ -363,6 +364,10 @@ VIEWS.prefs = {
     const notif = !('Notification' in window) ? 'unsupported' : Notification.permission;
     const alOn = AppLock.enabled();
     const zkOn = ZK.enabled();
+    const curAI = aiCfg();
+    const aiKeys = getAIKeys();
+    const aiProv = AI_PROVIDERS[curAI.provider] || AI_PROVIDERS.none;
+    const effTier = effectivePrivacyTier(curAI);
     const allCatOpts = [...new Set([...s.expenseCats, ...s.incomeCats])];
     const daysSinceBk = s.lastBackup ? Math.floor((nowMs() - s.lastBackup) / 864e5) : null;
     const tzs = listTimezones();
@@ -398,6 +403,17 @@ VIEWS.prefs = {
         <div class="set-sec"><div><h3>Dashboard</h3><p>Choose and order widgets.</p></div><div><button class="btn" data-cust>${ic('sliders')} Customize dashboard</button></div></div>
         <div class="set-sec"><div><h3>Reminders</h3><p>How task and event reminders work.</p></div><div class="stack" style="max-width:560px"><p style="font-size:13.5px">Reminders appear as in-app alerts and in the bell menu <b>while My Life OS is open in a browser tab</b>. There is no server, so nothing can notify you when the app is closed.</p><div class="row"><span class="pill ${notif === 'granted' ? 'good' : notif === 'denied' ? 'bad' : ''}">Browser notifications: ${notif === 'granted' ? 'On' : notif === 'denied' ? 'Blocked' : notif === 'unsupported' ? 'Not available here' : 'Off'}</span>${notif === 'default' ? '<button class="btn sm" data-notif>Turn on browser notifications</button>' : ''}</div>${notif === 'denied' || notif === 'unsupported' ? '<p class="muted" style="font-size:12.5px">This view doesn\'t allow system notifications. In-app reminders still work.</p>' : ''}</div></div>
         <div class="set-sec" id="pwa-sec"><div><h3>Install app</h3><p>Add My Life OS to your home screen or desktop. It opens in its own window and works offline.</p></div><div class="stack" id="pwa-body" style="gap:12px"></div></div>
+        <div class="set-sec" id="ai-sec"><div><h3>AI Assistant &amp; Privacy ("Ask my OS")</h3><p>Free-only providers (no paid APIs or billing). Keys stay on this device only and never sync.</p></div><div class="stack" style="gap:12px;max-width:600px">
+          <div class="frow">
+            <div class="field"><label for="ai-prov">AI provider</label><select class="input sm" id="ai-prov">${Object.values(AI_PROVIDERS).map(p => `<option value="${esc(p.id)}" ${curAI.provider === p.id ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}</select></div>
+            <div class="field"><label for="ai-tier">Privacy tier (active: ${esc(PRIVACY_TIERS[effTier].short)})</label><select class="input sm" id="ai-tier">${Object.values(PRIVACY_TIERS).map(t => `<option value="${esc(t.id)}" ${curAI.privacyTier === t.id ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}</select></div>
+          </div>
+          <p class="muted" style="font-size:12.5px">${esc(aiProv.limits)}<br><b>Privacy:</b> ${esc(aiProv.privacyNote)} ${esc(PRIVACY_TIERS[effTier].desc)}</p>
+          ${curAI.provider === 'ollama' ? `<div class="frow"><div class="field"><label for="ai-ol-url">Local Ollama URL</label><input class="input sm" id="ai-ol-url" value="${esc(curAI.ollamaUrl)}" placeholder="http://127.0.0.1:11434"></div><div class="field"><label for="ai-ol-mod">Ollama model</label><input class="input sm" id="ai-ol-mod" value="${esc(curAI.ollamaModel)}" placeholder="llama3.2"></div></div>` : ''}
+          ${aiProv.needsKey ? `<div class="frow"><div class="field"><label for="ai-key">${esc(aiProv.label)} API Key (device only)</label><input class="input sm" id="ai-key" type="password" autocomplete="off" value="${esc(aiKeys[curAI.provider] || '')}" placeholder="${esc(aiProv.keyPlaceholder || '')}"></div><div class="field"><label for="ai-cmod">Free-tier model ID</label><input class="input sm" id="ai-cmod" value="${esc(curAI.provider === 'gemini' ? curAI.geminiModel : curAI.provider === 'groq' ? curAI.groqModel : curAI.openrouterModel)}"></div></div>
+          <label class="row nowrap" style="gap:8px;font-size:12.5px"><input type="checkbox" id="ai-cfull" ${curAI.cloudFullConsent ? 'checked' : ''} style="accent-color:var(--accent)">Allow "Full Workspace" tier with this cloud provider (free tiers may log prompts; defaults to Redacted otherwise)</label>` : ''}
+          <div class="row" style="gap:8px"><button type="button" class="btn sm" id="ai-test">${ic('zap')} Test connection</button><button type="button" class="btn sm" id="ai-open">${ic('bot')} Open Ask my OS</button>${Object.values(aiKeys).some(Boolean) ? `<button type="button" class="btn sm ghost danger" id="ai-clrk">Clear stored API keys</button>` : ''}</div>
+        </div></div>
         <div class="set-sec" id="sync-sec"><div><h3>Cloud sync</h3><p>Optional. Keep a copy in your own Supabase project and sync it across devices. The app keeps working offline either way.</p></div><div class="stack" id="sync-body" style="gap:16px"></div></div>
         <div class="set-sec"><div><h3>Your data</h3><p>Stored privately in this browser.</p></div><div class="stack" style="gap:16px">
           <div class="banner ${DB.ok ? '' : 'bad'}" style="margin:0">${ic(DB.ok ? 'database' : 'alert')}<span>${DB.ok ? `<b>${totalRecords}</b> records saved in this browser's IndexedDB. ${Sync.user ? `Cloud sync is on (${esc(Sync.user.email || '')}), so changes are also copied to your Supabase project.` : 'Data stays on this device and is not synced.'} Clearing site data or using another browser/device means starting empty, so <b>back up regularly</b>.` : 'Browser storage is unavailable here (private mode or blocked). Changes will be lost when you close the tab. Export a backup before leaving.'}</span></div>
@@ -477,6 +493,26 @@ VIEWS.prefs = {
     const zkChgBtn = el.querySelector('[data-zk-chg]'); if (zkChgBtn) zkChgBtn.onclick = () => openZKModal('change');
     const zkOffBtn = el.querySelector('[data-zk-off]'); if (zkOffBtn) zkOffBtn.onclick = () => openZKModal('disable');
     const zkLockBtn = el.querySelector('[data-zk-locknow]'); if (zkLockBtn) zkLockBtn.onclick = () => ZK.lock('Workspace encrypted & locked');
+
+    // AI & Privacy settings
+    const saveAI = async patch => { S.settings.ai = Object.assign(aiCfg(), patch); await saveSettings(); };
+    $('#ai-prov', el).onchange = async e => { await saveAI({ provider: e.target.value }); refresh(); };
+    $('#ai-tier', el).onchange = async e => { await saveAI({ privacyTier: e.target.value }); refresh(); };
+    const olUrl = $('#ai-ol-url', el); if (olUrl) olUrl.onchange = e => saveAI({ ollamaUrl: e.target.value.trim() }).then(() => toast('Ollama URL saved'));
+    const olMod = $('#ai-ol-mod', el); if (olMod) olMod.onchange = e => saveAI({ ollamaModel: e.target.value.trim() }).then(() => toast('Ollama model saved'));
+    const aiKeyInp = $('#ai-key', el); if (aiKeyInp) aiKeyInp.onchange = e => { setAIKey(curAI.provider, e.target.value); toast('Key saved locally on this device only'); };
+    const aiModInp = $('#ai-cmod', el); if (aiModInp) aiModInp.onchange = e => {
+      const k = curAI.provider === 'gemini' ? 'geminiModel' : curAI.provider === 'groq' ? 'groqModel' : 'openrouterModel';
+      saveAI({ [k]: e.target.value.trim() }).then(() => toast('Model saved'));
+    };
+    const cFull = $('#ai-cfull', el); if (cFull) cFull.onchange = e => saveAI({ cloudFullConsent: e.target.checked }).then(() => refresh());
+    $('#ai-open', el).onclick = () => go('ask');
+    $('#ai-test', el).onclick = async () => {
+      try { const r = await testAIConnection(); toast(r.msg, 'good'); }
+      catch (err) { toast(err.message || 'Connection test failed', 'bad'); }
+    };
+    const clrk = $('#ai-clrk', el);
+    if (clrk) clrk.onclick = () => { clearAllAIKeys(); toast('Device AI keys cleared', 'info'); refresh(); };
 
     const nb = el.querySelector('[data-notif]');
     if (nb) nb.onclick = async () => { try { const p = await Notification.requestPermission(); toast(p === 'granted' ? 'Browser notifications on' : 'Notifications were not allowed', p === 'granted' ? 'good' : 'warn'); } catch { toast('Notifications are not available here', 'warn'); } refresh(); };

@@ -1,7 +1,9 @@
 /* RFC 5545 (.ics) Calendar Exporter for Events, Tasks, and Important Dates. */
 import { S } from '../state.js';
-import { D, pad } from '../core/utils.js';
-import { saveFile, toast } from '../core/ui.js';
+import { $, esc, D, pad } from '../core/utils.js';
+import { ic } from '../core/icons.js';
+import { saveFile, toast, openModal } from '../core/ui.js';
+import { save } from '../db.js';
 import { importantDatesOn } from './calendar.js';
 
 function icsEsc(s) {
@@ -103,4 +105,99 @@ export async function exportCalendarICS(opts = {}) {
   const name = opts.filename || `my-life-os-calendar-${D.today()}.ics`;
   await saveFile(name, ics, 'text/calendar;charset=utf-8');
   toast('Calendar exported (.ics)', 'good');
+}
+
+function unescapeICS(s) {
+  return String(s || '').replace(/\\n/gi, '\n').replace(/\\,/g, ',').replace(/\\;/g, ';').replace(/\\\\/g, '\\');
+}
+
+function parseICSDateVal(v) {
+  const s = String(v || '').trim();
+  const m = s.match(/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2}))?/);
+  if (!m) return null;
+  const date = `${m[1]}-${m[2]}-${m[3]}`;
+  if (!D.valid(date)) return null;
+  const time = m[4] && m[5] ? `${m[4]}:${m[5]}` : '';
+  return { date, time };
+}
+
+export function parseICS(icsText) {
+  // Unfold RFC 5545 folded lines
+  const lines = String(icsText || '').replace(/\r\n[ \t]/g, '').replace(/\n[ \t]/g, '').split(/\r?\n/);
+  const existing = new Set(S.data.events.map(e => `${e.date}|${String(e.title || '').toLowerCase()}`));
+  const events = [];
+  let cur = null;
+
+  for (const line of lines) {
+    if (line === 'BEGIN:VEVENT') { cur = {}; continue; }
+    if (line === 'END:VEVENT') {
+      if (cur && cur.date && cur.title) {
+        const key = `${cur.date}|${cur.title.toLowerCase()}`;
+        events.push({ ...cur, dup: existing.has(key) });
+        existing.add(key);
+      }
+      cur = null;
+      continue;
+    }
+    if (!cur) continue;
+    const colon = line.indexOf(':');
+    if (colon < 0) continue;
+    const rawKey = line.slice(0, colon).split(';')[0].toUpperCase();
+    const val = line.slice(colon + 1);
+    if (rawKey === 'SUMMARY') cur.title = unescapeICS(val).trim();
+    else if (rawKey === 'LOCATION') cur.location = unescapeICS(val).trim();
+    else if (rawKey === 'DESCRIPTION') cur.note = unescapeICS(val).trim();
+    else if (rawKey === 'DTSTART') {
+      const p = parseICSDateVal(val);
+      if (p) { cur.date = p.date; cur.time = p.time; cur.allDay = !p.time; }
+    } else if (rawKey === 'DTEND') {
+      const p = parseICSDateVal(val);
+      if (p && p.time) cur.end = p.time;
+    } else if (rawKey === 'RRULE') {
+      const rm = val.match(/FREQ=(DAILY|WEEKLY|MONTHLY|YEARLY)/i);
+      if (rm) cur.recur = rm[1].toLowerCase();
+    }
+  }
+  return events;
+}
+
+export function openIcsImportModal(onDone) {
+  let list = [];
+  openModal({
+    title: 'Import .ics calendar',
+    size: 'md',
+    body: `<div class="stack" style="gap:12px">
+      <p class="muted" style="font-size:13px">Import events exported from Google Calendar, Apple Calendar, or Outlook (<code>.ics</code>).</p>
+      <input type="file" accept=".ics,text/calendar" id="ics-file" class="input" style="padding:6px">
+      <div id="ics-prev" class="stack" style="gap:6px"></div>
+    </div>`,
+    footer: `<button class="btn" data-close>Cancel</button><button class="btn primary" data-ics-go disabled>${ic('upload')} Import events</button>`,
+    onMount: (el, m) => {
+      const prev = $('#ics-prev', el), goBtn = el.querySelector('[data-ics-go]');
+      $('#ics-file', el).onchange = ev => {
+        const f = ev.target.files[0];
+        if (!f) return;
+        const rd = new FileReader();
+        rd.onload = () => {
+          list = parseICS(rd.result).filter(x => !x.dup);
+          goBtn.disabled = !list.length;
+          goBtn.innerHTML = `${ic('upload')} Import ${list.length || ''} event${list.length === 1 ? '' : 's'}`;
+          prev.innerHTML = list.length
+            ? `<p class="muted" style="font-size:12.5px">Found <b>${list.length}</b> new event${list.length === 1 ? '' : 's'} ready to import.</p>` + list.slice(0, 8).map(e => `<div class="row nowrap" style="font-size:13px;justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--border)"><span class="ellipsis">${esc(e.title)}</span><span class="muted num">${esc(e.date)}${e.recur ? ' · ' + esc(e.recur) : ''}</span></div>`).join('')
+            : '<div class="banner warn" style="margin:0"><span>No new events found in this file (or all events already exist).</span></div>';
+        };
+        rd.readAsText(f);
+      };
+      goBtn.onclick = async () => {
+        if (!list.length) return;
+        goBtn.disabled = true;
+        for (const e of list) {
+          await save('events', { title: e.title, date: e.date, time: e.time || '', end: e.end || '', allDay: !!e.allDay, location: e.location || '', note: e.note || '', recur: e.recur || 'none' }, { silent: true });
+        }
+        m.close();
+        onDone && onDone();
+        toast(`Imported ${list.length} event${list.length === 1 ? '' : 's'}`, 'good');
+      };
+    },
+  });
 }

@@ -349,9 +349,10 @@ VIEWS.records = {
   title: 'Records & Lists',
   icon: 'folder',
   render(el) {
-    const lists = [...S.data.lists].sort((a, b) => (a.order ?? 99) - (b.order ?? 99) || a.createdAt - b.createdAt);
+    const lists = [...S.data.lists].filter(l => l.kind !== '_study').sort((a, b) => (a.order ?? 99) - (b.order ?? 99) || a.createdAt - b.createdAt);
     const vaultSel = ui('listSel', '') === '__vault', vaultN = Vault.items().length;
-    const cur = vaultSel ? null : (byId('lists', ui('listSel', '')) || lists[0]);
+    const rawSel = byId('lists', ui('listSel', ''));
+    const cur = vaultSel ? null : ((rawSel && rawSel.kind !== '_study' && rawSel) || lists[0]);
     el.innerHTML = `<div class="page-head"><div><h2>Records &amp; Lists</h2><p>Contacts, shopping, wishlist, bills, important dates, document locations, ideas, your own lists and a password-protected Vault.</p></div><span class="spacer"></span><button class="btn" data-newlist>${ic('plus')} New list</button></div>
       ${vaultSel ? '' : `<div class="banner">${ic('shield')}<span>Lists are for everyday info and are not encrypted. Keep passwords, PINs and other secrets in the <b>Vault</b>.</span><span class="spacer"></span><button class="btn sm" data-ls="__vault">${ic('lock')} Open Vault</button></div>`}
       <div class="records"><div class="card rec-nav"><select class="input sm only-mobile" id="rec-sel" style="margin-bottom:6px"><option value="__vault" ${vaultSel ? 'selected' : ''}>Vault (private)</option>${lists.map(l => `<option value="${esc(l.id)}" ${cur && l.id === cur.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select><div class="hide-mobile-nav"><button class="${vaultSel ? 'on' : ''}" data-ls="__vault">${ic(Vault.key ? 'unlock' : 'lock')}<span>Vault</span><span class="num">${vaultN}</span></button>${lists.map(l => `<button class="${cur && l.id === cur.id ? 'on' : ''}" data-ls="${esc(l.id)}">${ic((LIST_KINDS[l.kind] || LIST_KINDS.custom).icon)}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(l.name)}</span><span class="num">${(l.items || []).length}</span></button>`).join('')}</div></div>

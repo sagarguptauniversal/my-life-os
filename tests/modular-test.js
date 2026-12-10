@@ -63,6 +63,7 @@ function walkFiles(dir, base = dir) {
   const b = await chromium.launch();
   const ctx = await b.newContext({ serviceWorkers: 'block', viewport: { width: 1280, height: 900 } });
   await ctx.route(/fonts\./, r => r.fulfill({ body: '' }));
+  await ctx.route(/generativelanguage\.googleapis\.com/, r => r.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
   const p = await ctx.newPage();
   const errs = [], cspViolations = [];
   p.on('pageerror', e => errs.push(String(e)));
@@ -77,7 +78,7 @@ function walkFiles(dir, base = dir) {
   await p.evaluate(async () => { S.settings.onboarded = true; await saveSettings(); refresh(); });
 
   // Navigate across all routes to verify zero module/runtime/CSP errors
-  for (const route of ['home', 'analytics', 'finance', 'tasks', 'habits', 'goals', 'calendar', 'notes', 'journal', 'records', 'prefs']) {
+  for (const route of ['home', 'analytics', 'ask', 'finance', 'tasks', 'habits', 'focus', 'study', 'goals', 'calendar', 'notes', 'journal', 'records', 'prefs']) {
     await p.goto(APP + '#' + route);
     await sleep(150);
   }
@@ -409,8 +410,8 @@ function walkFiles(dir, base = dir) {
   const rvNote = await p.evaluate(() => S.data.notes.some(n => /Review/i.test(n.title) && /Shipped 7 major Life OS features/.test(n.body)));
   check(rvNote, 'Review Wizard generates digest and saves reflection to Notes');
 
-  /* ---------- 14. Focus Mode & Pomodoro / Deep-Work Timer ---------- */
-  const focusTask = await p.evaluate(() => save('tasks', { title: 'Deep study session', due: D.today(), status: 'Not Started', priority: 'High', subtasks: [] }, { silent: true }));
+  /* ---------- 14. Focus Studio, Pomodoro Cycles, Zen Mode & Ambient Audio ---------- */
+  const focusTask = await p.evaluate(() => save('tasks', { title: 'Deep study session', due: D.today(), status: 'Not Started', priority: 'High', subtasks: [{ id: 'fs1', text: 'Read notes', done: false }] }, { silent: true }));
   await p.goto(APP + '#tasks');
   await p.waitForSelector(`[data-tfocus="${focusTask.id}"]`);
   await p.click(`[data-tfocus="${focusTask.id}"]`);
@@ -422,9 +423,32 @@ function walkFiles(dir, base = dir) {
   await sleep(250);
   const focusLogged = await p.evaluate((id) => {
     const t = byId('tasks', id);
-    return { barGone: !document.querySelector('#focus-bar'), logLen: (t.focusLog || []).length, mins: (t.focusLog || [])[0]?.minutes };
+    const st = Focus.state();
+    return {
+      nextPhase: st && st.phase,
+      cyclesDone: st && st.cyclesDone,
+      logLen: (t.focusLog || []).length,
+      mins: (t.focusLog || [])[0]?.minutes,
+    };
   }, focusTask.id);
-  check(focusVisible && focusLogged.barGone && focusLogged.logLen === 1 && focusLogged.mins >= 1, 'Focus timer runs, shows floating bar, and logs focus minutes to task', JSON.stringify(focusLogged));
+  check(
+    focusVisible && focusLogged.logLen === 1 && focusLogged.mins >= 1 && focusLogged.nextPhase === 'short' && focusLogged.cyclesDone === 1,
+    'Pomodoro logs focus minutes to task and transitions into Short Break cycle',
+    JSON.stringify(focusLogged)
+  );
+
+  // Open Focus Studio & Zen Fullscreen + Ambient sound
+  await p.goto(APP + '#focus');
+  await p.waitForSelector('#fs-ring');
+  await p.click('#f-zen');
+  await p.waitForSelector('#zen-overlay');
+  await p.click('[data-zamb="rain"]');
+  await sleep(120);
+  const zenOk = await p.evaluate(() => !!document.querySelector('#zen-overlay #zen-ring') && pomoCfg().ambient === 'rain');
+  await p.click('#zen-exit');
+  await p.waitForSelector('#zen-overlay', { state: 'detached' });
+  await p.evaluate(() => { Focus.cancel(); S.settings.pomodoro.ambient = 'off'; return saveSettings(); });
+  check(zenOk, 'Focus Studio & Zen fullscreen render SVG progress ring and ambient sound controls');
 
   /* ---------- 15. Auto-Categorization & CSV Bank Import ---------- */
   await p.evaluate(async () => {
@@ -481,11 +505,17 @@ function walkFiles(dir, base = dir) {
   await p.waitForSelector('#gresults [data-nlp="save"]');
   await p.press('#gsearch', 'Enter');
   await sleep(250);
+  await p.fill('#gsearch', 'lunch 480 split with Priya');
+  await p.dispatchEvent('#gsearch', 'input');
+  await p.waitForSelector('#gresults [data-nlp="save"]');
+  await p.press('#gsearch', 'Enter');
+  await sleep(250);
   const nlpSaved = await p.evaluate(() => ({
     txOk: S.data.tx.some(x => x.amount === 350 && /starbucks/i.test(x.desc) && x.category === 'Food'),
+    splitNlpOk: S.data.tx.some(x => x.amount === 480 && x.splitPerson === 'Priya') && S.data.debts.some(d => d.person === 'Priya' && d.amount === 240),
     taskOk: S.data.tasks.some(x => /Book dentist/i.test(x.title) && x.time === '17:00' && x.priority === 'High' && (x.tags || []).includes('health')),
   }));
-  check(nlpSaved.txOk && nlpSaved.taskOk, 'Natural-language search box parses and saves transactions & tasks', JSON.stringify(nlpSaved));
+  check(nlpSaved.txOk && nlpSaved.splitNlpOk && nlpSaved.taskOk, 'Natural-language search box parses transactions, bare split expenses, and tasks', JSON.stringify(nlpSaved));
 
   /* ---------- 17. Wiki-style [[Backlinks]] ---------- */
   const wikiIds = await p.evaluate(async () => {
@@ -520,6 +550,32 @@ function walkFiles(dir, base = dir) {
     icsDl.suggestedFilename().endsWith('.ics') && /BEGIN:VCALENDAR/.test(icsText) && /SUMMARY:Team Sync/.test(icsText) && /RRULE:FREQ=WEEKLY/.test(icsText),
     'Calendar exports RFC 5545 .ics file with events and RRULE recurrences'
   );
+
+  await p.click('[data-ics-imp]');
+  await sleep(220);
+  const sampleIcs = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'BEGIN:VEVENT',
+    `DTSTART:${todayStr.replace(/-/g, '')}T140000`,
+    'SUMMARY:Imported Workshop',
+    'RRULE:FREQ=MONTHLY',
+    'END:VEVENT',
+    'END:VCALENDAR',
+  ].join('\r\n');
+  await p.evaluate((txt) => {
+    const f = new File([txt], 'cal.ics', { type: 'text/calendar' });
+    const dt = new DataTransfer();
+    dt.items.add(f);
+    const inp = document.getElementById('ics-file');
+    inp.files = dt.files;
+    inp.dispatchEvent(new Event('change'));
+  }, sampleIcs);
+  await p.waitForSelector('#ics-prev:has-text("Imported Workshop")');
+  await p.click('[data-ics-go]');
+  await sleep(250);
+  const icsImported = await p.evaluate(() => S.data.events.some(e => e.title === 'Imported Workshop' && e.time === '14:00' && e.recur === 'monthly'));
+  check(icsImported, 'Calendar imports RFC 5545 .ics events with times and RRULE recurrences');
 
   await p.goto(APP + '#finance');
   await p.click('[data-tab="transactions"]');
@@ -589,6 +645,201 @@ function walkFiles(dir, base = dir) {
     return !ZK.enabled() && txs.some(r => !r._zk && r.desc);
   });
   check(zkDisabled, 'Disabling Zero-Knowledge cleanly restores plaintext IndexedDB records');
+
+  /* ---------- 20. Study OS (All 6 Adaptive Loop Subsystems + Persistence) ---------- */
+  await p.goto(APP + '#study');
+  await p.waitForSelector('[data-st-sub]');
+  await p.click('[data-st-sub]');
+  await sleep(220);
+  await p.fill('.modal [name="name"]', 'Distributed Systems');
+  await p.fill('.modal [name="targetDate"]', D_add_future(20));
+  await p.click('.modal .modal-f .btn.primary');
+  await sleep(250);
+
+  function D_add_future(n) {
+    const dt = new Date(Date.now() + n * 864e5);
+    return dt.toISOString().slice(0, 10);
+  }
+
+  // 20a. Focus & Calibrate (Experiment + Predict vs Actual)
+  await p.fill('#st-f-pmin', '30');
+  await p.fill('#st-f-amin', '42');
+  await p.fill('#st-f-ascore', '5');
+  await p.fill('#st-f-note', 'Zero distractions worked cleanly');
+  await p.click('#st-log-exp');
+  await sleep(250);
+  const pvaOk = await p.evaluate(() => Study.all('sessions').some(s => s.predictedMin === 30 && s.actualMin === 42 && s.actualScore === 5));
+  check(pvaOk, 'Study Focus & Calibrate saves Predict-vs-Actual experiment session');
+
+  // 20b. Memory & Cards (Topic decay + Flashcard SM-2 review)
+  await p.click('[data-stab="memory"]');
+  await p.waitForSelector('#mem-add-top');
+  const distId = await p.evaluate(() => Study.all('subjects').find(s => s.name === 'Distributed Systems')?.id || '');
+  if (distId) { await p.selectOption('#mem-sub', distId); await sleep(150); }
+  await p.click('#mem-add-top');
+  await sleep(220);
+  await p.fill('.modal [name="name"]', 'Raft Consensus');
+  await p.click('.modal .modal-f .btn.primary');
+  await sleep(220);
+  await p.click('#mem-add-card');
+  await sleep(220);
+  await p.fill('.modal [name="front"]', 'What ensures Raft leader completeness?');
+  await p.fill('.modal [name="back"]', 'Log up-to-date check during RequestVote election.');
+  await p.click('.modal .modal-f .btn.primary');
+  await sleep(250);
+  await p.click('#fc-flip');
+  await p.waitForSelector('[data-cq="2"]');
+  await p.click('[data-cq="2"]');
+  await p.waitForSelector('[data-cq="2"]', { state: 'detached' });
+  await sleep(150);
+  const memOk = await p.evaluate(() => {
+    const t = Study.all('topics').find(x => x.name === 'Raft Consensus');
+    const c = Study.all('cards').find(x => /Raft leader/i.test(x.front));
+    return { tOk: !!t, cOk: !!c, reps: c?.reps, interval: c?.interval };
+  });
+  check(memOk.tOk && memOk.cOk && memOk.reps === 1 && memOk.interval >= 1, 'Study Memory system saves topics and advances SM-2 flashcard intervals', JSON.stringify(memOk));
+
+  // 20c. Mistakes, Debug Journal, Problems & Pattern Radar
+  await p.click('[data-stab="mistakes"]');
+  await p.waitForSelector('#mk-add');
+  await p.click('#mk-add');
+  await sleep(220);
+  await p.fill('.modal [name="title"]', 'Off-by-one term index in Raft vote');
+  await p.selectOption('.modal [name="cause"]', 'Edge case');
+  await p.fill('.modal [name="lesson"]', 'Verify log term >= lastLogTerm first');
+  await p.click('.modal .modal-f .btn.primary');
+  await sleep(220);
+  await p.click('#mk-add-prob');
+  await sleep(220);
+  await p.fill('.modal [name="title"]', 'Implement Raft RequestVote RPC');
+  await p.click('.modal .modal-f .btn.primary');
+  await sleep(220);
+  const mistOk = await p.evaluate(() => Study.all('mistakes').some(m => m.cause === 'Edge case') && Study.all('problems').some(pr => pr.status === 'Solved'));
+  check(mistOk, 'Study Mistake Intelligence & Problem Tracker save entries and feed Pattern Radar');
+
+  // 20d. Planner & Subject Readiness Score
+  await p.click('[data-stab="planner"]');
+  await p.waitForSelector('#bp-run');
+  await p.click('#bp-run');
+  await sleep(250);
+  const planOk = await p.evaluate(() => {
+    const sub = Study.all('subjects').find(s => s.name === 'Distributed Systems');
+    const top = Study.all('topics').find(t => t.name === 'Raft Consensus');
+    return !!(sub && top && top.scheduledDate && top.scheduledDate <= sub.targetDate);
+  });
+  check(planOk, 'Study Backward Planner schedules open topics cleanly before exam target date');
+
+  // 20e. Thinking Tutor (Hint Ladder, Teach-Back, Quiz from Own Notes)
+  await p.evaluate(async () => {
+    await save('notes', { title: 'Distributed Notes', body: '# Consensus\nQuorum: Majority `(N/2 + 1)` nodes required for **safety**.', folder: 'Study', tags: [] }, { silent: true });
+  });
+  await p.click('[data-stab="tutor"]');
+  await p.waitForSelector('#hl-gen');
+  await p.fill('#hl-q', 'How does Raft avoid split-brain votes?');
+  await p.click('#hl-gen');
+  await p.waitForSelector('#hl-next');
+  await p.click('#hl-next');
+  const hlLv2 = await p.isVisible('#hl-out:has-text("Level 2")');
+  await p.fill('#tb-exp', 'Raft uses randomized election timeouts and requires a majority quorum of votes so only one leader exists per term, ensuring safety.');
+  await p.click('#tb-eval');
+  await p.waitForSelector('#tb-out .pill');
+  await p.click('#qz-gen');
+  await p.waitForSelector('[data-qi="0"]');
+  const quizShown = await p.isVisible('#qz-box:has-text("Quorum")') || await p.isVisible('#qz-box [data-qchk="0"]');
+  check(hlLv2 && quizShown, 'Thinking Tutor reveals progressive Hint Ladder, evaluates Teach-Back coverage, and quizzes from Notes');
+
+  // 20f. Skill Graph, Build Log, Resume Lines & Weekly Review + Persistence + Hidden from Records
+  await p.click('[data-stab="skills"]');
+  await p.waitForSelector('#bl-add');
+  await p.click('#bl-add');
+  await sleep(220);
+  await p.fill('.modal [name="title"]', 'MiniRaft Key-Value Store');
+  await p.fill('.modal [name="stack"]', 'Go, gRPC, RocksDB');
+  await p.fill('.modal [name="impactMetric"]', 'Zero lost writes under 3-node failover');
+  await p.click('.modal .modal-f .btn.primary');
+  await sleep(220);
+  await p.click('[data-res]');
+  const resVisible = await p.isVisible('text=Zero lost writes under 3-node failover');
+  await p.fill('#swr-win', 'Mastered Raft quorum math');
+  await p.click('#swr-save');
+  await sleep(220);
+  await p.reload();
+  await p.waitForSelector('#content .page-head');
+  await sleep(250);
+  const persistedStudy = await p.evaluate(() => ({
+    subs: Study.all('subjects').length,
+    reviews: Study.all('reviews').length,
+    builds: Study.all('builds').some(b => b.title === 'MiniRaft Key-Value Store'),
+  }));
+  await p.goto(APP + '#records');
+  await sleep(200);
+  const hiddenFromRecords = await p.evaluate(() => !document.querySelector('.rec-nav').textContent.includes('Study:'));
+  check(resVisible && persistedStudy.builds && persistedStudy.reviews >= 1 && hiddenFromRecords, 'Study Builds, Resume lines, Weekly Review persist across reload and stay hidden from Records', JSON.stringify(persistedStudy));
+
+  /* ---------- 21. Ask my OS & Strict Privacy Boundary Verification ---------- */
+  const privacyAudit = await p.evaluate(async () => {
+    await Vault.create('StrongVaultPass#99');
+    await Vault.put(null, { title: 'Bank Secret PIN', user: 'root', secret: 'TOP_SECRET_VAULT_999', note: 'Private secret' });
+    localStorage.setItem('lifeos:ai:keys', JSON.stringify({ gemini: 'AIzaSyFakeTestSecretKey1234567890' }));
+    localStorage.setItem('lifeos:applock:hash', 'deadbeef_secret_hash');
+    localStorage.setItem('lifeos:sync:cfg', JSON.stringify({ url: 'https://myproj.supabase.co', key: 'sb_publishable_secretcfg' }));
+    await save('notes', { title: 'Private Diagnostic Note', body: 'Contact me at alice@example.com or 9876543210 about Raft.', folder: 'Personal', tags: [] }, { silent: true });
+
+    S.settings.ai.provider = 'gemini';
+    S.settings.ai.privacyTier = 'strict';
+    await saveSettings();
+    const strictRes = await askMyOS('Give me an OS briefing on Distributed Systems', { scope: 'all' });
+
+    S.settings.ai.privacyTier = 'redacted';
+    const redPrev = JSON.stringify(strictRes.payloadPreview || '');
+    const { previewAskPayload } = await import('./js/domain/ai.js');
+    const redactedPay = previewAskPayload('Tell me about Private Diagnostic Note', 'all');
+    const fullPay = previewAskPayload('Tell me about Private Diagnostic Note', 'all');
+    S.settings.ai.provider = 'none';
+    await saveSettings();
+
+    const joinedAll = [strictRes.text, strictRes.deterministicSummary, strictRes.payloadPreview, redactedPay.user, fullPay.user].join('\n');
+    return {
+      hasRuleFallback: /Rule-Based OS Insights/i.test(strictRes.fallbackReason || '') && /Distributed Systems/.test(strictRes.text),
+      noVaultSecret: !joinedAll.includes('TOP_SECRET_VAULT_999'),
+      noApiKey: !joinedAll.includes('AIzaSyFakeTestSecretKey1234567890'),
+      noAppLockHash: !joinedAll.includes('deadbeef_secret_hash'),
+      noSyncUrl: !joinedAll.includes('myproj.supabase.co') && !joinedAll.includes('sb_publishable_secretcfg'),
+      strictHidesProse: !String(strictRes.payloadPreview || '').includes('alice@example.com'),
+      redactedScrubsPII: !redactedPay.user.includes('alice@example.com') && !redactedPay.user.includes('9876543210'),
+    };
+  });
+  check(
+    privacyAudit.hasRuleFallback && privacyAudit.noVaultSecret && privacyAudit.noApiKey && privacyAudit.noAppLockHash && privacyAudit.noSyncUrl && privacyAudit.strictHidesProse && privacyAudit.redactedScrubsPII,
+    'Ask my OS computes grounded answers, falls back cleanly when cloud fails, and blocks Vault/keys/AppLock/Sync/PII',
+    JSON.stringify(privacyAudit)
+  );
+
+  await p.goto(APP + '#ask');
+  await p.waitForSelector('#ask-q');
+  await p.fill('#ask-q', 'Which study subjects need revision?');
+  await p.click('#ask-go');
+  await p.waitForSelector('#ask-feed .pill');
+  const askUiOk = await p.isVisible('#ask-feed:has-text("Distributed Systems")');
+  check(askUiOk, 'Ask my OS UI submits question and renders grounded Study readiness response');
+
+  const studyBackupOk = await p.evaluate(async () => {
+    const { buildBackupPayload, encryptBackup, decryptBackup } = await import('./js/backup.js');
+    const payload = await buildBackupPayload();
+    const lists = payload.data?.lists || [];
+    const hasStudySubs = lists.some(l => l.id === 'study_subjects' && (l.items || []).some(s => s.name === 'Distributed Systems'));
+    const hasStudyCards = lists.some(l => l.id === 'study_cards' && (l.items || []).some(c => /Raft leader/i.test(c.front) && c.reps === 1));
+    const encStr = await encryptBackup(payload, 'StudyBackupPass#9');
+    const dec = await decryptBackup(JSON.parse(encStr), 'StudyBackupPass#9');
+    const decHasSub = (dec.data?.lists || []).some(l => l.id === 'study_subjects' && (l.items || []).some(s => s.name === 'Distributed Systems'));
+    return {
+      hasStudySubs,
+      hasStudyCards,
+      decHasSub,
+      noAiKeyInBackup: !encStr.includes('AIzaSyFakeTestSecretKey1234567890') && !JSON.stringify(payload).includes('AIzaSyFakeTestSecretKey1234567890'),
+    };
+  });
+  check(studyBackupOk.hasStudySubs && studyBackupOk.hasStudyCards && studyBackupOk.decHasSub && studyBackupOk.noAiKeyInBackup, 'Study data roundtrips through encrypted backup while keeping AI keys local-only', JSON.stringify(studyBackupOk));
 
   check(errs.length === 0, 'No page errors', errs.join(' | '));
   await b.close();

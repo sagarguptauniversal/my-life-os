@@ -823,6 +823,87 @@ function walkFiles(dir, base = dir) {
   const askUiOk = await p.isVisible('#ask-feed:has-text("Distributed Systems")');
   check(askUiOk, 'Ask my OS UI submits question and renders grounded Study readiness response');
 
+  // Verify Study Memory, Mistakes & Planner 12-col grid layout widths on desktop (.w-7 / .w-5)
+  const studyGridAudit = await p.evaluate(async () => {
+    const out = {};
+    location.hash = '#study';
+    await new Promise(r => setTimeout(r, 180));
+    for (const tab of ['memory', 'mistakes', 'planner']) {
+      const btn = document.querySelector(`[data-stab="${tab}"]`);
+      if (btn) btn.click();
+      await new Promise(r => setTimeout(r, 150));
+      const dash = document.querySelector('.dash');
+      const dw = dash ? dash.getBoundingClientRect().width : 0;
+      const w7 = document.querySelector('.dash .w-7');
+      const w5 = document.querySelector('.dash .w-5');
+      out[tab] = {
+        dashW: Math.round(dw),
+        w7Pct: w7 && dw ? Math.round((w7.getBoundingClientRect().width / dw) * 100) : 0,
+        w5Pct: w5 && dw ? Math.round((w5.getBoundingClientRect().width / dw) * 100) : 0,
+      };
+    }
+    return out;
+  });
+  check(
+    ['memory', 'mistakes', 'planner'].every(t => studyGridAudit[t].w7Pct >= 52 && studyGridAudit[t].w5Pct >= 36),
+    'Study Memory, Mistakes, and Planner tabs render balanced 7/5 desktop columns without margin collapse',
+    JSON.stringify(studyGridAudit)
+  );
+
+  // Verify Gemini AQ. (Vertex Express) + AIza routing and Groq active model + Settings input flush
+  await p.route(/https:\/\/(aiplatform|generativelanguage)\.googleapis\.com\/.*/, async r => {
+    const req = r.request();
+    const hdrs = await req.allHeaders();
+    const key = hdrs['x-goog-api-key'] || '';
+    const ok = (req.url().includes('aiplatform.googleapis.com') && key.startsWith('AQ.'))
+      || (req.url().includes('generativelanguage.googleapis.com') && key.startsWith('AIza'));
+    if (ok) {
+      return r.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ candidates: [{ content: { parts: [{ text: 'OK' }] } }] }),
+      });
+    }
+    return r.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ error: { message: 'API key not valid' } }) });
+  });
+  await p.route('https://api.groq.com/openai/v1/chat/completions', async r => {
+    const body = JSON.parse(r.request().postData() || '{}');
+    if (body.model === 'llama-3.3-70b-versatile') {
+      return r.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ error: { message: 'Model decommissioned' } }) });
+    }
+    return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ choices: [{ message: { content: 'OK' } }] }) });
+  });
+
+  await p.goto(APP + '#prefs');
+  await p.waitForSelector('#ai-prov');
+  await p.selectOption('#ai-prov', 'gemini');
+  await p.waitForSelector('#ai-key');
+  await p.fill('#ai-key', 'AQ.FakeVertexExpressTestKey12345');
+  await p.click('#ai-test');
+  await sleep(200);
+  const geminiAqOk = await p.textContent('#ai-test-res');
+
+  await p.selectOption('#ai-prov', 'groq');
+  await p.waitForSelector('#ai-key');
+  await p.fill('#ai-key', 'gsk_FakeGroqTestKey12345');
+  await p.click('#ai-test');
+  await sleep(200);
+  const groqOk = await p.textContent('#ai-test-res');
+  const legacyUpgradeOk = await p.evaluate(async () => {
+    S.settings.ai.groqModel = 'llama-3.3-70b-versatile';
+    const { aiCfg } = await import('./js/domain/ai.js');
+    return aiCfg().groqModel;
+  });
+  await p.selectOption('#ai-prov', 'none');
+  await sleep(100);
+  check(
+    /Connected to Google Gemini API/i.test(geminiAqOk || '')
+    && /Connected to GroqCloud/i.test(groqOk || '')
+    && legacyUpgradeOk === 'openai/gpt-oss-120b',
+    'Settings AI test supports Gemini AQ. Vertex Express keys, flushes pasted keys immediately, and upgrades retired Groq model',
+    JSON.stringify({ geminiAqOk, groqOk, legacyUpgradeOk })
+  );
+
   const studyBackupOk = await p.evaluate(async () => {
     const { buildBackupPayload, encryptBackup, decryptBackup } = await import('./js/backup.js');
     const payload = await buildBackupPayload();

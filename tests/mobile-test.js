@@ -456,15 +456,21 @@ async function inspectLayout(page) {
     await p.click(`[data-stab="${tab}"]`);
     await sleep(160);
     const rep = await inspectLayout(p);
-    studyMobResults.push({ tab, overflow: rep.docOverflow });
+    const colWidths = await p.evaluate(() => {
+      const dash = document.querySelector('.dash');
+      const dw = dash ? dash.getBoundingClientRect().width : 0;
+      const kids = dash ? [...dash.children].map(c => Math.round((c.getBoundingClientRect().width / Math.max(1, dw)) * 100)) : [];
+      return kids;
+    });
+    studyMobResults.push({ tab, overflow: rep.docOverflow, fullWidthCols: colWidths.every(pct => pct >= 95) });
   }
   await p.goto(APP + '#ask');
   await p.waitForSelector('#ask-q');
   await sleep(150);
   const askRep = await inspectLayout(p);
   check(
-    studyMobResults.every(x => x.overflow <= 0) && askRep.docOverflow <= 0,
-    'All 6 Study OS tabs and Ask my OS fit 390px mobile width with zero horizontal overflow',
+    studyMobResults.every(x => x.overflow <= 0 && x.fullWidthCols) && askRep.docOverflow <= 0,
+    'All 6 Study OS tabs and Ask my OS fit 390px mobile width cleanly with full-width cards and zero overflow',
     JSON.stringify({ studyMobResults, askOverflow: askRep.docOverflow })
   );
 

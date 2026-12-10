@@ -410,9 +410,14 @@ VIEWS.prefs = {
           </div>
           <p class="muted" style="font-size:12.5px">${esc(aiProv.limits)}<br><b>Privacy:</b> ${esc(aiProv.privacyNote)} ${esc(PRIVACY_TIERS[effTier].desc)}</p>
           ${curAI.provider === 'ollama' ? `<div class="frow"><div class="field"><label for="ai-ol-url">Local Ollama URL</label><input class="input sm" id="ai-ol-url" value="${esc(curAI.ollamaUrl)}" placeholder="http://127.0.0.1:11434"></div><div class="field"><label for="ai-ol-mod">Ollama model</label><input class="input sm" id="ai-ol-mod" value="${esc(curAI.ollamaModel)}" placeholder="llama3.2"></div></div>` : ''}
-          ${aiProv.needsKey ? `<div class="frow"><div class="field"><label for="ai-key">${esc(aiProv.label)} API Key (device only)</label><input class="input sm" id="ai-key" type="password" autocomplete="off" value="${esc(aiKeys[curAI.provider] || '')}" placeholder="${esc(aiProv.keyPlaceholder || '')}"></div><div class="field"><label for="ai-cmod">Free-tier model ID</label><input class="input sm" id="ai-cmod" value="${esc(curAI.provider === 'gemini' ? curAI.geminiModel : curAI.provider === 'groq' ? curAI.groqModel : curAI.openrouterModel)}"></div></div>
+          ${aiProv.needsKey ? `<div class="frow"><div class="field"><label for="ai-key">${esc(aiProv.label)} API Key (device only)</label><input class="input sm" id="ai-key" type="password" autocomplete="off" value="${esc(aiKeys[curAI.provider] || '')}" placeholder="${esc(aiProv.keyPlaceholder || '')}"></div><div class="field"><label for="ai-cmod">Free-tier model ID</label><input class="input sm" id="ai-cmod" list="ai-mod-list" value="${esc(curAI.provider === 'gemini' ? curAI.geminiModel : curAI.provider === 'groq' ? curAI.groqModel : curAI.openrouterModel)}"><datalist id="ai-mod-list">${(curAI.provider === 'gemini'
+            ? ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash']
+            : curAI.provider === 'groq'
+              ? ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'llama-3.1-8b-instant']
+              : ['meta-llama/llama-3.3-70b-instruct:free', 'google/gemma-3-27b-it:free']).map(m => `<option value="${esc(m)}"></option>`).join('')}</datalist></div></div>
           <label class="row nowrap" style="gap:8px;font-size:12.5px"><input type="checkbox" id="ai-cfull" ${curAI.cloudFullConsent ? 'checked' : ''} style="accent-color:var(--accent)">Allow "Full Workspace" tier with this cloud provider (free tiers may log prompts; defaults to Redacted otherwise)</label>` : ''}
           <div class="row" style="gap:8px"><button type="button" class="btn sm" id="ai-test">${ic('zap')} Test connection</button><button type="button" class="btn sm" id="ai-open">${ic('bot')} Open Ask my OS</button>${Object.values(aiKeys).some(Boolean) ? `<button type="button" class="btn sm ghost danger" id="ai-clrk">Clear stored API keys</button>` : ''}</div>
+          <div id="ai-test-res" style="font-size:12.5px" aria-live="polite" hidden></div>
         </div></div>
         <div class="set-sec" id="sync-sec"><div><h3>Cloud sync</h3><p>Optional. Keep a copy in your own Supabase project and sync it across devices. The app keeps working offline either way.</p></div><div class="stack" id="sync-body" style="gap:16px"></div></div>
         <div class="set-sec"><div><h3>Your data</h3><p>Stored privately in this browser.</p></div><div class="stack" style="gap:16px">
@@ -496,20 +501,47 @@ VIEWS.prefs = {
 
     // AI & Privacy settings
     const saveAI = async patch => { S.settings.ai = Object.assign(aiCfg(), patch); await saveSettings(); };
-    $('#ai-prov', el).onchange = async e => { await saveAI({ provider: e.target.value }); refresh(); };
+    const modKey = prov => prov === 'gemini' ? 'geminiModel' : prov === 'groq' ? 'groqModel' : 'openrouterModel';
+    const flushAIInputs = async () => {
+      const p = aiCfg().provider;
+      const keyInp = $('#ai-key', el);
+      if (keyInp && AI_PROVIDERS[p]?.needsKey) setAIKey(p, keyInp.value);
+      const patch = {};
+      const mInp = $('#ai-cmod', el); if (mInp && mInp.value.trim()) patch[modKey(p)] = mInp.value.trim();
+      const ou = $('#ai-ol-url', el); if (ou && ou.value.trim()) patch.ollamaUrl = ou.value.trim();
+      const om = $('#ai-ol-mod', el); if (om && om.value.trim()) patch.ollamaModel = om.value.trim();
+      if (Object.keys(patch).length) await saveAI(patch);
+    };
+    $('#ai-prov', el).onchange = async e => { await flushAIInputs(); await saveAI({ provider: e.target.value }); refresh(); };
     $('#ai-tier', el).onchange = async e => { await saveAI({ privacyTier: e.target.value }); refresh(); };
     const olUrl = $('#ai-ol-url', el); if (olUrl) olUrl.onchange = e => saveAI({ ollamaUrl: e.target.value.trim() }).then(() => toast('Ollama URL saved'));
     const olMod = $('#ai-ol-mod', el); if (olMod) olMod.onchange = e => saveAI({ ollamaModel: e.target.value.trim() }).then(() => toast('Ollama model saved'));
-    const aiKeyInp = $('#ai-key', el); if (aiKeyInp) aiKeyInp.onchange = e => { setAIKey(curAI.provider, e.target.value); toast('Key saved locally on this device only'); };
-    const aiModInp = $('#ai-cmod', el); if (aiModInp) aiModInp.onchange = e => {
-      const k = curAI.provider === 'gemini' ? 'geminiModel' : curAI.provider === 'groq' ? 'groqModel' : 'openrouterModel';
-      saveAI({ [k]: e.target.value.trim() }).then(() => toast('Model saved'));
-    };
+    const aiKeyInp = $('#ai-key', el);
+    if (aiKeyInp) {
+      aiKeyInp.oninput = e => setAIKey(curAI.provider, e.target.value);
+      aiKeyInp.onchange = e => { setAIKey(curAI.provider, e.target.value); toast('Key saved locally on this device only'); };
+    }
+    const aiModInp = $('#ai-cmod', el);
+    if (aiModInp) aiModInp.onchange = e => { saveAI({ [modKey(curAI.provider)]: e.target.value.trim() }).then(() => toast('Model saved')); };
     const cFull = $('#ai-cfull', el); if (cFull) cFull.onchange = e => saveAI({ cloudFullConsent: e.target.checked }).then(() => refresh());
-    $('#ai-open', el).onclick = () => go('ask');
+    $('#ai-open', el).onclick = async () => { await flushAIInputs(); go('ask'); };
     $('#ai-test', el).onclick = async () => {
-      try { const r = await testAIConnection(); toast(r.msg, 'good'); }
-      catch (err) { toast(err.message || 'Connection test failed', 'bad'); }
+      const btn = $('#ai-test', el);
+      const box = $('#ai-test-res', el);
+      btn.disabled = true;
+      if (box) { box.hidden = false; box.className = 'muted'; box.textContent = 'Testing connection…'; }
+      try {
+        await flushAIInputs();
+        const r = await testAIConnection();
+        if (box) { box.className = 'good'; box.textContent = r.msg; }
+        toast(r.msg, 'good');
+      } catch (err) {
+        const msg = err.message || 'Connection test failed';
+        if (box) { box.className = 'bad'; box.textContent = msg; }
+        toast(msg, 'bad');
+      } finally {
+        btn.disabled = false;
+      }
     };
     const clrk = $('#ai-clrk', el);
     if (clrk) clrk.onclick = () => { clearAllAIKeys(); toast('Device AI keys cleared', 'info'); refresh(); };

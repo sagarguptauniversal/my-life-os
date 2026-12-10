@@ -302,7 +302,7 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13.5px; }
 .hero .clock { font-family: var(--mono); font-size: 30px; font-weight: 500; letter-spacing: -.04em; text-align: right; line-height: 1.1; }
 .hero .clock small { display: block; font-family: var(--font); font-size: 13px; color: var(--muted); letter-spacing: 0; font-weight: 450; margin-top: 4px; }
 .dash { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 16px; }
-.w-12 { grid-column: span 12; } .w-8 { grid-column: span 8; } .w-6 { grid-column: span 6; } .w-4 { grid-column: span 4; }
+.w-12 { grid-column: span 12; } .w-8 { grid-column: span 8; } .w-7 { grid-column: span 7; } .w-6 { grid-column: span 6; } .w-5 { grid-column: span 5; } .w-4 { grid-column: span 4; }
 .kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
 .kpis.k4 { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 16px; }
 .ring { position: relative; width: 64px; height: 64px; flex: none; }
@@ -481,7 +481,7 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13.5px; }
   .notes { grid-template-columns: 170px 260px minmax(0, 1fr); }
 }
 @media (max-width: 1024px) {
-  .w-8, .w-6, .w-4 { grid-column: span 12; }
+  .w-8, .w-7, .w-6, .w-5, .w-4 { grid-column: span 12; }
   .g4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .g3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .welcome { grid-template-columns: 1fr; }

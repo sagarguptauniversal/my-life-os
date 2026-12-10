@@ -59,7 +59,7 @@ export const DEFAULT_SETTINGS = {
     ollamaUrl: 'http://127.0.0.1:11434',
     ollamaModel: 'llama3.2',
     geminiModel: 'gemini-2.5-flash',
-    groqModel: 'llama-3.3-70b-versatile',
+    groqModel: 'openai/gpt-oss-120b',
     openrouterModel: 'meta-llama/llama-3.3-70b-instruct:free',
     cloudFullConsent: false,
   },

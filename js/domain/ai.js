@@ -59,8 +59,8 @@ export const AI_PROVIDERS = {
     label: 'Google Gemini API (Free Tier Key)',
     kind: 'cloud',
     needsKey: true,
-    keyPlaceholder: 'AIza… (from Google AI Studio — no card required)',
-    limits: 'Free-tier rate limits and model availability are controlled by Google AI Studio and may change without notice. Model does not perform arithmetic; numbers come from OS code.',
+    keyPlaceholder: 'AIza… or AQ.… (AI Studio / Vertex Express free key)',
+    limits: 'Supports both AIza… (Google AI Studio) and AQ.… (Vertex AI Express Mode) keys. Free-tier rate limits and model availability may change without notice. Model does not perform arithmetic; numbers come from OS code.',
     privacyNote: 'Cloud tier: unpaid Google AI Studio tier prompts may be logged or reviewed to improve Google products under their free-tier terms. Keep Privacy Tier on Strict or Redacted.',
   },
   groq: {
@@ -84,7 +84,9 @@ export const AI_PROVIDERS = {
 };
 
 export function aiCfg() {
-  return Object.assign({}, DEFAULT_SETTINGS.ai, S.settings.ai || {});
+  const cfg = Object.assign({}, DEFAULT_SETTINGS.ai, S.settings.ai || {});
+  if (cfg.groqModel === 'llama-3.3-70b-versatile') cfg.groqModel = DEFAULT_SETTINGS.ai.groqModel;
+  return cfg;
 }
 
 export function getAIKeys() {
@@ -129,6 +131,30 @@ function assertSafeLocalhostUrl(rawUrl) {
   return u.origin;
 }
 
+async function readProviderError(res, label, secretKey = '') {
+  let detail = '';
+  try {
+    const raw = await res.text();
+    try {
+      const j = JSON.parse(raw);
+      detail = (j && j.error && (j.error.message || j.error.status)) || j.message || raw;
+    } catch {
+      detail = raw;
+    }
+  } catch { }
+  let clean = redactSecrets(String(detail || '').replace(/\s+/g, ' ').trim()).slice(0, 180);
+  if (secretKey && clean.includes(secretKey)) clean = clean.split(secretKey).join('[redacted-key]');
+  return new Error(clean ? `${label} HTTP ${res.status}: ${clean}` : `${label} HTTP ${res.status}`);
+}
+
+function extractGeminiText(data) {
+  const parts = data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts;
+  if (!Array.isArray(parts)) return '';
+  const nonThought = parts.filter(p => typeof p.text === 'string' && !p.thought).map(p => p.text).join('\n').trim();
+  if (nonThought) return nonThought;
+  return parts.map(p => p.text || '').join('\n').trim();
+}
+
 async function callProvider(provider, systemText, userText) {
   const cfg = aiCfg();
   const keys = getAIKeys();
@@ -162,43 +188,57 @@ async function callProvider(provider, systemText, userText) {
         ],
       }),
     });
-    if (!res.ok) throw new Error(`Ollama returned HTTP ${res.status}`);
+    if (!res.ok) throw await readProviderError(res, 'Ollama');
     const data = await res.json();
     return data && data.message && data.message.content ? data.message.content : '';
   }
 
   if (provider === 'gemini') {
-    const key = keys.gemini;
+    const key = String(keys.gemini || '').trim();
     if (!key) throw new Error('No Google Gemini free-tier API key configured on this device.');
-    const model = encodeURIComponent(cfg.geminiModel || 'gemini-2.5-flash');
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`;
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        system_instruction: { parts: [{ text: cleanSys }] },
-        contents: [{ role: 'user', parts: [{ text: cleanUser }] }],
-        generationConfig: { temperature: 0.2, maxOutputTokens: 900 },
-      }),
+    const modelName = String(cfg.geminiModel || 'gemini-2.5-flash').trim().replace(/^models\//i, '');
+    const model = encodeURIComponent(modelName);
+    const payload = JSON.stringify({
+      system_instruction: { parts: [{ text: cleanSys }] },
+      contents: [{ role: 'user', parts: [{ text: cleanUser }] }],
+      generationConfig: { temperature: 0.2, maxOutputTokens: 1024 },
     });
-    if (!res.ok) throw new Error(`Gemini API HTTP ${res.status}`);
-    const data = await res.json();
-    const text = data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts
-      ? data.candidates[0].content.parts.map(p => p.text || '').join('\n')
-      : '';
-    if (!text) throw new Error('Gemini returned an empty response.');
-    return text;
+    const vertexUrl = `https://aiplatform.googleapis.com/v1/publishers/google/models/${model}:generateContent`;
+    const studioUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+    const endpoints = key.startsWith('AQ.') ? [vertexUrl, studioUrl] : [studioUrl, vertexUrl];
+
+    let lastErr = null;
+    for (let i = 0; i < endpoints.length; i++) {
+      const res = await fetch(endpoints[i], {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-goog-api-key': key,
+        },
+        body: payload,
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const text = extractGeminiText(data);
+        if (!text) throw new Error('Gemini returned an empty response.');
+        return text;
+      }
+      lastErr = await readProviderError(res, endpoints[i] === vertexUrl ? 'Gemini (Vertex Express)' : 'Gemini API', key);
+      if (i === 0 && [400, 401, 403, 404].includes(res.status)) continue;
+      throw lastErr;
+    }
+    throw lastErr || new Error('Gemini request failed.');
   }
 
   if (provider === 'groq' || provider === 'openrouter') {
-    const key = keys[provider];
+    const key = String(keys[provider] || '').trim();
     if (!key) throw new Error(`No ${AI_PROVIDERS[provider].label} API key configured on this device.`);
     const endpoint = provider === 'groq'
       ? 'https://api.groq.com/openai/v1/chat/completions'
       : 'https://openrouter.ai/api/v1/chat/completions';
     let model = provider === 'groq'
-      ? (cfg.groqModel || 'llama-3.3-70b-versatile')
-      : (cfg.openrouterModel || 'meta-llama/llama-3.3-70b-instruct:free');
+      ? String(cfg.groqModel || 'openai/gpt-oss-120b').trim()
+      : String(cfg.openrouterModel || 'meta-llama/llama-3.3-70b-instruct:free').trim();
     if (provider === 'openrouter' && !/:free$/i.test(model)) {
       throw new Error('Only free OpenRouter models ending in ":free" are permitted.');
     }
@@ -212,14 +252,14 @@ async function callProvider(provider, systemText, userText) {
       body: JSON.stringify({
         model,
         temperature: 0.2,
-        max_tokens: 900,
+        max_tokens: 1024,
         messages: [
           { role: 'system', content: cleanSys },
           { role: 'user', content: cleanUser },
         ],
       }),
     });
-    if (!res.ok) throw new Error(`${AI_PROVIDERS[provider].label} HTTP ${res.status}`);
+    if (!res.ok) throw await readProviderError(res, AI_PROVIDERS[provider].label, key);
     const data = await res.json();
     const text = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
     if (!text) throw new Error('Provider returned an empty response.');
